@@ -1,0 +1,104 @@
+# Utter
+
+Free, private voice dictation for the Mac. Hold **B**, speak, let go, and your
+words appear wherever your cursor is. Speech recognition runs entirely on your
+computer with [whisper.cpp](https://github.com/ggerganov/whisper.cpp), so
+nothing you say leaves your machine.
+
+## Using it
+
+| Do this | What happens |
+| --- | --- |
+| Hold **B**, speak, release | An island grows out of the notch while you talk, then your words are pasted at the cursor |
+| Double-tap **B** | Hands-free: keep talking without holding anything, tap **B** again to finish |
+| Type normally | A "b" pressed while typing (another key in the last 0.6 s) is just a "b" |
+| **Esc** while talking | Cancels, nothing is pasted |
+| No text field selected | A card shows what you said, with **Copy** and **Dismiss** |
+
+Utter lives in the menu bar. Closing its window keeps it running; quit from the
+menu bar icon.
+
+## How it works
+
+```
+B key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the GPU (Rust, whisper-rs/Metal)
+        │                                                        │
+        └─ notch island UI (SwiftUI) ◀── level / text / problem ─┘──▶ paste (clipboard + ⌘V, restored after)
+```
+
+- **Rust (`src-tauri/src/`)**: `audio.rs` mic capture (open only while dictating), `transcribe.rs`
+  Whisper large-v3-turbo (5-bit, 574 MB; about 0.8–1.2 s for a sentence on Apple silicon),
+  `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations, `model.rs` downloads the model,
+  `notch.rs` is the bridge to Swift, `log.rs` the diagnostic log.
+- **Swift (`src-tauri/notchkit/`)**: compiled by `build.rs` with `swiftc` into a static library.
+  `KeyTap.swift` hold / double-tap logic, `Controller.swift` state machine, all user-facing wording and
+  the island's exact size per state, `IslandView.swift` the SwiftUI island, `IslandPanel.swift` the
+  window over the notch, `System.swift` focus detection, smart spacing, paste and sounds,
+  `Bridge.swift` the C functions Rust calls.
+- **Settings window (`src/`)**: React. Model download, permissions, language, vocabulary, history.
+
+The model downloads once into `~/Library/Application Support/app.utter.desktop/models/`.
+
+## Develop
+
+Needs Rust (`brew install rustup && rustup default stable`), Node.js, cmake and the Xcode command-line tools.
+
+```bash
+export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk   # see note below
+npm install
+npm run tauri build -- --bundles app
+osascript -e 'quit app "Utter"'; rm -rf /Applications/Utter.app
+ditto src-tauri/target/release/bundle/macos/Utter.app /Applications/Utter.app && open /Applications/Utter.app
+```
+
+Other checks:
+
+```bash
+cd src-tauri && cargo test --release --lib     # cleanup rule tests
+tail -f ~/Library/Logs/Utter/utter.log         # what happened, with timings (never what was said)
+```
+
+Headless check of the speech pipeline (no mic or hotkey):
+
+```bash
+say -o /tmp/t.aiff "Um, hello there, this is a test."
+afconvert -f WAVE -d LEI16@48000 /tmp/t.aiff /tmp/t.wav
+cd src-tauri && cargo run --release --example transcribe -- \
+  ~/Library/Application\ Support/app.utter.desktop/models/ggml-large-v3-turbo-q5_0.bin /tmp/t.wav en
+```
+
+### Build notes
+
+- **`tapi error: malformed file ... MacOSX27.0.sdk`** when linking: the command-line tools default to a
+  beta SDK. Set `SDKROOT` to the stable 26.5 SDK as above.
+- **SwiftPM crashes** in these command-line tools, which is why `build.rs` calls `swiftc` directly.
+- **Signing**: builds are signed with a local self-signed certificate, "Utter Local Signing" (in the
+  login keychain), so macOS keeps the Microphone and Accessibility permissions across rebuilds. Ad-hoc
+  signing would make macOS forget them after every build.
+- **Hardened runtime**: signed builds run with it, which silences the microphone (no prompt, just zeros)
+  unless `Entitlements.plist` declares `com.apple.security.device.audio-input`. Keep that file.
+- **Quitting**: the Whisper model must be freed before exit (`RunEvent::Exit`), or the Metal backend aborts.
+
+## Permissions (macOS)
+
+- **Microphone**: asked at first launch. The settings window and the island explain how to turn it on if
+  it's off.
+- **Accessibility**: needed for the B key and pasting. The settings window has a button that opens the
+  right page in System Settings.
+
+## Next steps
+
+- Check the island on screen and tune motion and sizes by eye.
+- Verify that pasting into Electron and Chrome apps (Slack, VS Code, Claude) goes straight in, rather
+  than showing the card.
+- Keep settings (language, vocabulary) and history after quitting.
+- Menu-bar-only app (no Dock icon), launch at login, a sounds on/off setting.
+- First dictation after launch: the mic takes about 0.4 s to open the first time, so the first word can
+  be clipped.
+- Windows support (`paste.rs` holds the old cross-platform paste code).
+
+## Credits
+
+Speech recognition by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) using
+OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT).

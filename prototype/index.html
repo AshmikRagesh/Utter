@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Utter · notch prototype</title>
+<style>
+:root {
+  --ink: #f5f5f7;
+  --ink2: rgba(245, 245, 247, 0.64);
+  --ink3: rgba(245, 245, 247, 0.4);
+  --rec: #ff453a;
+  --ok: #30d158;
+  --think: #64d2ff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background:
+    radial-gradient(60% 50% at 18% 12%, rgba(120, 140, 255, 0.55), transparent 70%),
+    radial-gradient(50% 60% at 85% 80%, rgba(255, 120, 170, 0.35), transparent 70%),
+    linear-gradient(160deg, #2b2a6b 0%, #1a1636 55%, #0c0a18 100%);
+  color: #1d1d1f;
+  user-select: none;
+}
+
+.menubar {
+  position: fixed; inset: 0 0 auto 0; height: 32px; z-index: 5;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px; font-size: 13px; color: #fff;
+  background: rgba(18, 14, 40, 0.3);
+  backdrop-filter: blur(24px) saturate(1.6); -webkit-backdrop-filter: blur(24px) saturate(1.6);
+}
+.menubar .l, .menubar .r { display: flex; gap: 18px; align-items: center; }
+.menubar strong { font-weight: 600; }
+
+.window {
+  position: absolute; top: 112px; left: 50%; transform: translateX(-50%);
+  width: min(660px, 88vw); height: 360px;
+  background: rgba(255, 255, 255, 0.94); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+  display: flex; flex-direction: column;
+}
+.titlebar { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid rgba(0,0,0,0.06); font-size: 13px; color: #6e6e73; }
+.lights { display: flex; gap: 8px; margin-right: 10px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+.editor { flex: 1; padding: 22px 28px; font-size: 16px; line-height: 1.65; outline: none; overflow: auto; user-select: text; cursor: text; white-space: pre-wrap; }
+.editor:focus { box-shadow: inset 0 0 0 2px rgba(10, 132, 255, 0.0); }
+.hl { background: rgba(48, 209, 88, 0.24); border-radius: 4px; transition: background-color 1.4s ease; }
+.hl.fade { background-color: transparent; }
+.focus-tag { margin-left: auto; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f2f2f7; color: #8e8e93; transition: all .2s; }
+.focus-tag.on { background: rgba(10,132,255,.12); color: #0a84ff; }
+
+.help {
+  position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%);
+  color: rgba(255, 255, 255, 0.82); font-size: 13px; line-height: 1.9; text-align: center; width: min(720px, 92vw);
+}
+kbd { font: inherit; font-size: 12px; padding: 1px 7px; border-radius: 5px; background: rgba(255,255,255,0.14); border: 0.5px solid rgba(255,255,255,0.28); }
+
+/* ---------- island ---------- */
+#shape { position: fixed; top: 0; left: 0; width: 100vw; height: 360px; pointer-events: none; z-index: 20; }
+#island {
+  position: fixed; top: 0; z-index: 21; overflow: hidden; color: var(--ink);
+  pointer-events: none; contain: layout paint;
+}
+#island.interactive { pointer-events: auto; }
+.band { position: absolute; top: 0; left: 0; right: 0; height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 13px 0 12px; }
+.wing { display: flex; align-items: center; gap: 7px; height: 32px; }
+.part { transition: opacity .2s ease, filter .24s ease, transform .38s cubic-bezier(.2, .9, .25, 1.15); }
+.part.off { opacity: 0; filter: blur(5px); transform: scale(.85); }
+.reduced .part { transition: opacity .18s ease; }
+.reduced .part.off { filter: none; transform: none; }
+
+.app-icon { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(180deg, #ffe17a, #ffc727); position: relative; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.2); }
+.app-icon::after { content: ""; position: absolute; left: 4px; right: 4px; top: 7px; height: 1.5px; background: rgba(0,0,0,.25); box-shadow: 0 4px 0 rgba(0,0,0,.25); border-radius: 1px; }
+.lock { width: 14px; height: 14px; color: var(--ink2); }
+.rec { width: 6px; height: 6px; border-radius: 50%; background: var(--rec); animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .35; } }
+
+.wave { display: flex; align-items: center; gap: 3px; height: 22px; }
+.wave span { width: 3px; height: 4px; border-radius: 2px; background: var(--ink); will-change: height; }
+.wave.thinking span { background: var(--think); }
+
+.check { position: absolute; right: 14px; top: 6px; width: 20px; height: 20px; }
+.check circle { fill: var(--ok); }
+.check path { fill: none; stroke: #04210c; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 16; stroke-dashoffset: 16; }
+.check.draw path { transition: stroke-dashoffset .32s cubic-bezier(.65, 0, .35, 1) .08s; stroke-dashoffset: 0; }
+
+.msg { position: absolute; top: 34px; left: 0; right: 0; text-align: center; font-size: 12.5px; color: var(--ink2); letter-spacing: .01em; }
+.msg strong { color: var(--ink); font-weight: 500; }
+
+.card { position: absolute; top: 40px; left: 0; right: 0; padding: 4px 22px 18px; }
+.card-head { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink3); margin-bottom: 8px; }
+.card-text { margin: 0 0 16px; font-size: 15px; line-height: 1.5; color: var(--ink); user-select: text; }
+.card-actions { display: flex; gap: 8px; align-items: center; }
+.btn { font: inherit; font-size: 13px; border: 0; border-radius: 999px; padding: 7px 14px; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; transition: transform .12s ease, background .2s; }
+.btn:active { transform: scale(.96); }
+.btn-primary { background: var(--ink); color: #000; font-weight: 500; }
+.btn-ghost { background: rgba(255,255,255,.1); color: var(--ink); }
+.btn .k { font-size: 11px; opacity: .55; }
+.card-tip { margin-left: auto; font-size: 11.5px; color: var(--ink3); }
+
+/* ---------- tuning panel ---------- */
+.tune {
+  position: fixed; right: 16px; bottom: 16px; z-index: 30; width: 236px;
+  background: rgba(30, 28, 50, 0.6); color: #fff; border-radius: 14px; padding: 12px 14px;
+  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  border: 0.5px solid rgba(255,255,255,.18); font-size: 12px;
+}
+.tune summary { cursor: pointer; font-weight: 600; list-style: none; }
+.tune summary::-webkit-details-marker { display: none; }
+.tune label { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-top: 10px; color: rgba(255,255,255,.75); }
+.tune input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: #0a84ff; }
+.tune .row { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: rgba(255,255,255,.8); }
+.tune button { font: inherit; font-size: 12px; margin-top: 8px; width: 100%; padding: 6px; border-radius: 8px; border: 0.5px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; }
+.state { margin-top: 10px; font-family: ui-monospace, monospace; font-size: 11px; color: rgba(255,255,255,.55); }
+</style>
+</head>
+<body>
+
+<div class="menubar">
+  <div class="l"><strong></strong><strong>Notes</strong><span>File</span><span>Edit</span><span>Format</span><span>View</span></div>
+  <div class="r"><span id="mic-state">Mic: not asked yet</span><span id="clock"></span></div>
+</div>
+
+<div class="window" id="win">
+  <div class="titlebar">
+    <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+    Product sync, Thursday
+    <span class="focus-tag" id="focusTag">Text box not focused</span>
+  </div>
+  <div class="editor" id="editor" contenteditable="true" spellcheck="false">Agenda for today:</div>
+</div>
+
+<div class="help">
+  Click into the note, then <kbd>hold B</kbd> and talk. Let go to paste. A quick tap of <kbd>B</kbd> still types “b”.<br>
+  While holding, press <kbd>Space</kbd> to keep listening hands-free. <kbd>Esc</kbd> cancels.
+  Click the wallpaper first to try it with no text box selected.
+</div>
+
+<svg id="shape" aria-hidden="true"><path id="path" fill="#000"/></svg>
+
+<div id="island" role="status" aria-live="polite">
+  <div class="band">
+    <div class="wing">
+      <div class="app-icon part off" id="appIcon" title="Notes"></div>
+      <svg class="lock part off" id="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      <div class="rec part off" id="rec"></div>
+    </div>
+    <div class="wing">
+      <div class="wave part off" id="wave"></div>
+    </div>
+  </div>
+  <svg class="check part off" id="check" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10"/><path d="M5.6 10.4l3 3 5.8-6.4"/></svg>
+  <div class="msg part off" id="msg"></div>
+  <div class="card part off" id="card">
+    <div class="card-head">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h7"/></svg>
+      No text box was selected, so here's what you said
+    </div>
+    <p class="card-text" id="cardText"></p>
+    <div class="card-actions">
+      <button class="btn btn-primary" id="copyBtn">Copy <span class="k">⌘C</span></button>
+      <button class="btn btn-ghost" id="dismissBtn">Dismiss <span class="k">esc</span></button>
+      <span class="card-tip">Then click a text box and press ⌘V</span>
+    </div>
+  </div>
+</div>
+
+<details class="tune" id="tune">
+  <summary>Prototype controls</summary>
+  <label>Spring stiffness <span id="kOut"></span><input type="range" id="k" min="150" max="800" step="10" value="420"></label>
+  <label>Spring damping <span id="cOut"></span><input type="range" id="c" min="12" max="50" step="1" value="30"></label>
+  <label>Hold delay <span id="hOut"></span><input type="range" id="hold" min="120" max="450" step="10" value="250"></label>
+  <div class="row"><input type="checkbox" id="sounds" checked><span>Start and stop sounds</span></div>
+  <div class="row"><input type="checkbox" id="sim"><span>Fake mic (no permission)</span></div>
+  <button id="tryQuiet">Preview “Didn't catch that”</button>
+  <button id="tryCard">Preview the no-text-box card</button>
+  <div class="state" id="stateOut">idle</div>
+</details>
+
+<script>
+"use strict";
+
+// ---------- geometry of each state (px) ----------
+const NOTCH = { w: 186, h: 32, r: 10 };
+const WING = 78;
+const SHAPES = {
+  notch:   NOTCH,
+  listen:  { w: NOTCH.w + WING * 2, h: 36, r: 15 },
+  listenMsg: { w: NOTCH.w + WING * 2, h: 60, r: 21 },
+  write:   { w: NOTCH.w + WING * 2 - 24, h: 36, r: 15 },
+  done:    { w: NOTCH.w + WING * 2 - 24, h: 36, r: 15 },
+  quiet:   { w: NOTCH.w + WING * 2 - 24, h: 60, r: 21 },
+};
+const SHOULDER = 8;               // the outward flare where the island meets the top edge
+const BARS = 9;
+const TRANSCRIPTS = [
+  "First, we lock the launch date for Wednesday and send the update to the team tonight.",
+  "Can we move the design review to Friday? I want one more pass on the onboarding screens.",
+  "Action items: Priya owns the pricing page, and I'll draft the announcement post.",
+];
+
+// ---------- tiny spring physics ----------
+class Spring {
+  constructor(x) { this.x = x; this.v = 0; this.t = x; }
+  to(t) { this.t = t; }
+  step(dt, k, c) { const a = -k * (this.x - this.t) - c * this.v; this.v += a * dt; this.x += this.v * dt; }
+  get settled() { return Math.abs(this.x - this.t) < 0.02 && Math.abs(this.v) < 0.02; }
+}
+const sp = { w: new Spring(NOTCH.w), h: new Spring(NOTCH.h), r: new Spring(NOTCH.r), dx: new Spring(0) };
+
+// ---------- elements ----------
+const $ = (id) => document.getElementById(id);
+const path = $("path"), island = $("island"), editor = $("editor");
+const parts = { appIcon: $("appIcon"), lock: $("lock"), rec: $("rec"), wave: $("wave"), check: $("check"), msg: $("msg"), card: $("card") };
+for (let i = 0; i < BARS; i++) parts.wave.appendChild(document.createElement("span"));
+const bars = [...parts.wave.children];
+
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+if (reduced) document.body.classList.add("reduced");
+
+// ---------- tuning ----------
+const tune = { k: 420, c: 30, hold: 250, sounds: true, sim: false };
+function bindRange(id, key, fmt) {
+  const el = $(id), out = $(id + "Out") || $(key + "Out");
+  const sync = () => { tune[key] = +el.value; out.textContent = fmt(+el.value); };
+  el.addEventListener("input", sync); sync();
+}
+bindRange("k", "k", (v) => v);
+bindRange("c", "c", (v) => v);
+$("hOut").textContent = "250 ms";
+$("hold").addEventListener("input", (e) => { tune.hold = +e.target.value; $("hOut").textContent = tune.hold + " ms"; });
+$("sounds").addEventListener("change", (e) => (tune.sounds = e.target.checked));
+$("sim").addEventListener("change", (e) => (tune.sim = e.target.checked));
+
+// ---------- render loop ----------
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const k = reduced ? 600 : tune.k, c = reduced ? 2 * Math.sqrt(600) : tune.c;
+  const sub = 4;
+  for (let i = 0; i < sub; i++) for (const s of Object.values(sp)) s.step(dt / sub, s === sp.dx ? 900 : k, s === sp.dx ? 14 : c);
+  draw();
+  animateBars(now / 1000);
+  requestAnimationFrame(frame);
+}
+function draw() {
+  const cx = innerWidth / 2 + sp.dx.x;
+  const w = Math.max(NOTCH.w - 2, sp.w.x), h = Math.max(NOTCH.h - 2, sp.h.x);
+  const r = Math.max(4, Math.min(sp.r.x, h - SHOULDER - 1, w / 2));
+  const L = cx - w / 2, R = cx + w / 2, s = SHOULDER;
+  path.setAttribute("d",
+    `M ${L - s} 0 Q ${L} 0 ${L} ${s} L ${L} ${h - r} A ${r} ${r} 0 0 0 ${L + r} ${h} ` +
+    `L ${R - r} ${h} A ${r} ${r} 0 0 0 ${R} ${h - r} L ${R} ${s} Q ${R} 0 ${R + s} 0 Z`);
+  island.style.left = L + "px";
+  island.style.width = w + "px";
+  island.style.height = h + "px";
+  island.style.borderRadius = `0 0 ${r}px ${r}px`;
+}
+function shapeTo(name, extra) {
+  const s = extra || SHAPES[name];
+  sp.w.to(s.w); sp.h.to(s.h); sp.r.to(s.r);
+}
+function shake() { sp.dx.v = reduced ? 0 : -520; }
+
+// ---------- parts on/off ----------
+function show(...names) { for (const [n, el] of Object.entries(parts)) el.classList.toggle("off", !names.includes(n)); }
+
+// ---------- audio: mic + level ----------
+let actx, analyser, stream, timeBuf, freqBuf;
+let level = 0, peak = 0, quietSince = 0, micLive = false;
+function audioCtx() { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === "suspended") actx.resume(); return actx; }
+async function openMic() {
+  if (tune.sim) { micLive = true; $("mic-state").textContent = "Mic: fake"; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const ctx = audioCtx();
+    analyser = ctx.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.4;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    timeBuf = new Float32Array(analyser.fftSize); freqBuf = new Uint8Array(analyser.frequencyBinCount);
+    micLive = true; $("mic-state").textContent = "Mic: on";
+  } catch (e) {
+    tune.sim = true; $("sim").checked = true; micLive = true;
+    $("mic-state").textContent = "Mic blocked, using fake mic";
+  }
+}
+function closeMic() {
+  micLive = false;
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; analyser = null; $("mic-state").textContent = "Mic: off"; }
+}
+function readLevel(t) {
+  if (!micLive) return 0;
+  if (tune.sim || !analyser) {
+    const syll = Math.max(0, Math.sin(t * 7.3) * Math.sin(t * 2.1 + 1)) ;
+    return 0.15 + 0.6 * syll + 0.1 * Math.random();
+  }
+  analyser.getFloatTimeDomainData(timeBuf);
+  let sum = 0; for (const v of timeBuf) sum += v * v;
+  const rms = Math.sqrt(sum / timeBuf.length);
+  return Math.min(1, Math.sqrt(rms * 7));
+}
+
+// bar shape: tallest in the middle, each bar with its own slow wobble
+const phases = bars.map(() => Math.random() * Math.PI * 2);
+function animateBars(t) {
+  const target = readLevel(t);
+  level += (target - level) * (target > level ? 0.45 : 0.12);
+  if (state === "listen" || state === "pending") {
+    peak = Math.max(peak, level);
+    if (level < 0.12) { if (!quietSince) quietSince = t; } else quietSince = 0;
+    if (state === "listen" && quietSince && t - quietSince > 2.8 && !hintShown) setMsg("Can't hear you. Check your mic.", true);
+    if (state === "listen" && !quietSince && hintShown && msgKind === "quiet") clearMsg();
+  }
+  bars.forEach((b, i) => {
+    const center = Math.sin(((i + 1) / (BARS + 1)) * Math.PI);
+    let hgt;
+    if (state === "write") hgt = 4 + 6 * (0.5 + 0.5 * Math.sin(t * 9 - i * 0.75));
+    else if (state === "listen") hgt = 4 + 18 * level * center * (0.65 + 0.35 * Math.sin(t * 6 + phases[i]));
+    else hgt = 4;
+    b.style.height = hgt.toFixed(1) + "px";
+  });
+}
+
+// ---------- sounds ----------
+function blip(up) {
+  if (!tune.sounds) return;
+  const c = audioCtx(), t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(up ? 620 : 900, t);
+  o.frequency.exponentialRampToValueAtTime(up ? 930 : 600, t + 0.08);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.045, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+  o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.18);
+}
+
+// ---------- messages under the band ----------
+let hintShown = false, msgKind = "";
+function setMsg(html, isQuiet) {
+  parts.msg.innerHTML = html; hintShown = true; msgKind = isQuiet ? "quiet" : "hint";
+  parts.msg.classList.remove("off");
+  if (state === "listen") shapeTo("listenMsg");
+}
+function clearMsg() {
+  hintShown = false; msgKind = ""; parts.msg.classList.add("off");
+  if (state === "listen") shapeTo("listen");
+}
+
+// ---------- state machine ----------
+let state = "idle", locked = false, pressedAt = 0, holdTimer = 0, hintTimer = 0, closeTimer = 0, cardTimer = 0;
+let usedLock = false, lastTranscript = "", savedRange = null;
+const setState = (s) => { state = s; $("stateOut").textContent = s + (locked ? " · hands-free" : ""); };
+
+function keyDown() {
+  if (state === "card") dismissCard();
+  if (state === "listen" && locked) { finish(); return; }
+  if (state !== "idle") return;
+  pressedAt = performance.now();
+  setState("pending");
+  peak = 0; quietSince = 0;
+  openMic();                                   // open right away so the first word isn't lost
+  holdTimer = setTimeout(beginListening, tune.hold);
+}
+function keyUp() {
+  if (state === "pending") {                    // quick tap: it was just a "b"
+    clearTimeout(holdTimer); closeMic(); setState("idle");
+    if (document.activeElement === editor) insertAtCaret("b", false, false);
+    return;
+  }
+  if (state === "listen" && !locked) finish();
+}
+function beginListening() {
+  if (state !== "pending") return;
+  setState("listen"); blip(true);
+  rememberCaret();
+  shapeTo("listen");
+  setTimeout(() => { if (state === "listen") show("appIcon", "rec", "wave"); }, reduced ? 0 : 90);
+  if (!usedLock) hintTimer = setTimeout(() => { if (state === "listen" && !locked && !hintShown) setMsg("Press <strong>Space</strong> to keep listening hands-free"); }, 1600);
+}
+function lockHandsFree() {
+  if (state !== "listen" || locked) return;
+  locked = true; usedLock = true; setState("listen");
+  show("lock", "rec", "wave");
+  setMsg("Hands-free. Tap <strong>B</strong> to finish.");
+  clearTimeout(hintTimer); hintTimer = setTimeout(() => { if (state === "listen") clearMsg(); }, 1800);
+}
+function cancel() {
+  if (state !== "listen" && state !== "pending") return;
+  clearTimeout(holdTimer); clearTimeout(hintTimer); closeMic(); locked = false; blip(false);
+  retract(0);
+}
+function finish() {
+  clearTimeout(hintTimer); closeMic(); blip(false);
+  const heard = peak > 0.18;
+  locked = false; hintShown = false;
+  parts.msg.classList.add("off");
+  if (!heard) { nothingHeard(); return; }
+  setState("write");
+  shapeTo("write");
+  show(parts.lock.classList.contains("off") ? "appIcon" : "appIcon", "wave");
+  parts.wave.classList.add("thinking");
+  lastTranscript = TRANSCRIPTS[Math.floor(Math.random() * TRANSCRIPTS.length)];
+  setTimeout(deliver, 620);                     // Whisper takes about 0.6 s on this Mac
+}
+function deliver() {
+  parts.wave.classList.remove("thinking");
+  if (restoreCaret()) {
+    insertAtCaret(lastTranscript, true, true);
+    setState("done"); shapeTo("done");
+    show("appIcon", "check");
+    requestAnimationFrame(() => parts.check.classList.add("draw"));
+    retract(950);
+  } else openCard(lastTranscript);
+}
+function nothingHeard() {
+  setState("quiet"); shapeTo("quiet"); shake();
+  parts.msg.innerHTML = "Didn't catch that. Try again.";
+  show("msg");
+  retract(1700);
+}
+function retract(after) {
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(() => {
+    show(); parts.check.classList.remove("draw"); island.classList.remove("interactive");
+    setTimeout(() => { shapeTo("notch"); setState("idle"); locked = false; }, reduced ? 0 : 110);
+  }, after);
+}
+
+// ---------- the no-text-box card ----------
+function openCard(text) {
+  setState("card");
+  $("cardText").textContent = text;
+  $("copyBtn").innerHTML = 'Copy <span class="k">⌘C</span>';
+  const w = Math.min(470, innerWidth - 40);
+  island.style.width = w + "px";                // measure at final width
+  const h = 40 + parts.card.scrollHeight + 2;
+  shapeTo(null, { w, h, r: 28 });
+  island.classList.add("interactive");
+  setTimeout(() => show("card"), reduced ? 0 : 120);
+  armCardTimeout();
+}
+function armCardTimeout() { clearTimeout(cardTimer); cardTimer = setTimeout(() => { if (state === "card") dismissCard(); }, 20000); }
+island.addEventListener("mouseenter", () => clearTimeout(cardTimer));
+island.addEventListener("mouseleave", () => { if (state === "card") armCardTimeout(); });
+function dismissCard() { if (state !== "card") return; clearTimeout(cardTimer); retract(0); }
+async function copyCard() {
+  try { await navigator.clipboard.writeText(lastTranscript); } catch (e) {}
+  $("copyBtn").innerHTML = '<svg width="13" height="13" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Copied';
+  clearTimeout(cardTimer); retract(650);
+}
+$("copyBtn").addEventListener("click", copyCard);
+$("dismissBtn").addEventListener("click", dismissCard);
+
+// ---------- text insertion with smart spacing ----------
+function rememberCaret() {
+  const sel = getSelection();
+  savedRange = (document.activeElement === editor && sel.rangeCount) ? sel.getRangeAt(0).cloneRange() : null;
+}
+function restoreCaret() {
+  if (document.activeElement !== editor || !savedRange) return false;
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(savedRange); return true;
+}
+function insertAtCaret(text, highlight, smartSpace) {
+  const sel = getSelection(); if (!sel.rangeCount) return;
+  const range = sel.getRangeAt(0); range.deleteContents();
+  if (smartSpace) {
+    const pre = document.createRange(); pre.selectNodeContents(editor); pre.setEnd(range.startContainer, range.startOffset);
+    const before = pre.toString();
+    if (before && !/\s$/.test(before)) text = " " + text;
+  }
+  let node;
+  if (highlight) { node = document.createElement("span"); node.className = "hl"; node.textContent = text; }
+  else node = document.createTextNode(text);
+  range.insertNode(node); range.setStartAfter(node); range.collapse(true);
+  sel.removeAllRanges(); sel.addRange(range);
+  if (highlight) setTimeout(() => node.classList.add("fade"), 900);
+}
+
+// ---------- keyboard ----------
+let bDown = false;
+addEventListener("keydown", (e) => {
+  const plainB = (e.key === "b") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+  if (plainB) { e.preventDefault(); if (!e.repeat && !bDown) { bDown = true; keyDown(); } return; }
+  if (e.key === " " && bDown && state === "listen") { e.preventDefault(); lockHandsFree(); return; }
+  if (e.key === "Escape") { if (state === "card") dismissCard(); else cancel(); return; }
+  if (e.key.toLowerCase() === "c" && e.metaKey && state === "card" && !String(getSelection())) { e.preventDefault(); copyCard(); }
+});
+addEventListener("keyup", (e) => { if (e.key === "b" || e.key === "B") { if (bDown) { bDown = false; keyUp(); } } });
+addEventListener("blur", () => { if (bDown) { bDown = false; keyUp(); } });
+
+// focus indicator so it's obvious which path you'll get
+const tag = $("focusTag");
+const syncFocus = () => { const on = document.activeElement === editor; tag.classList.toggle("on", on); tag.textContent = on ? "Text box focused" : "Text box not focused"; };
+document.addEventListener("focusin", syncFocus); document.addEventListener("focusout", () => setTimeout(syncFocus, 0));
+document.addEventListener("selectionchange", syncFocus);
+document.body.addEventListener("mousedown", (e) => { if (!e.target.closest(".window, #island, .tune")) { e.preventDefault(); editor.blur(); } });
+
+// previews
+$("tryQuiet").addEventListener("click", () => { if (state === "idle") { shapeTo("quiet"); nothingHeard(); } });
+$("tryCard").addEventListener("click", () => { if (state === "idle") { lastTranscript = TRANSCRIPTS[0]; openCard(lastTranscript); } });
+
+// clock
+const clock = () => ($("clock").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+clock(); setInterval(clock, 15000);
+addEventListener("resize", draw);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

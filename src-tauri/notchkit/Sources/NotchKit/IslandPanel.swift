@@ -1,0 +1,100 @@
+// A see-through panel that sits over the notch, above the menu bar, on every
+// Space and over full-screen apps. It never becomes the active window, so the
+// app you're dictating into keeps its focus and cursor.
+
+import AppKit
+import SwiftUI
+
+final class IslandPanel: NSPanel {
+    static let size = NSSize(width: 640, height: 360)
+    private unowned let controller: Controller
+    private var monitors: [Any] = []
+
+    init(controller: Controller) {
+        self.controller = controller
+        super.init(
+            contentRect: NSRect(origin: .zero, size: IslandPanel.size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isFloatingPanel = true
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        contentView = FirstMouseHostingView(rootView: IslandView(controller: controller))
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    /// Centre on the notch of the screen you're working on.
+    func place() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let notchHeight = screen.safeAreaInsets.top
+        // No notch: hang a compact island from the top edge instead.
+        var metrics = NotchMetrics(width: 8, height: 30, hasNotch: false)
+        if notchHeight > 0,
+           let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            metrics = NotchMetrics(
+                width: screen.frame.width - left.width - right.width,
+                height: notchHeight,
+                hasNotch: true
+            )
+        }
+        if controller.metrics != metrics { controller.metrics = metrics }
+        let frame = screen.frame
+        setFrame(
+            NSRect(x: frame.midX - IslandPanel.size.width / 2, y: frame.maxY - IslandPanel.size.height,
+                   width: IslandPanel.size.width, height: IslandPanel.size.height),
+            display: true
+        )
+    }
+
+    // Clicks only matter while the card is open, and only on the island
+    // itself; everywhere else they go to the apps underneath.
+    func setInteractive(_ on: Bool) {
+        monitors.forEach { NSEvent.removeMonitor($0) }
+        monitors.removeAll()
+        ignoresMouseEvents = true
+        controller.setHovering(false)
+        guard on else { return }
+        acceptsMouseMovedEvents = true
+
+        let update: (NSEvent) -> Void = { [weak self] event in
+            guard let self else { return }
+            let inside = self.islandContains(NSEvent.mouseLocation)
+            if event.type == .leftMouseDown && !inside && self.ignoresMouseEvents {
+                self.controller.dismissCard()
+                return
+            }
+            self.ignoresMouseEvents = !inside
+            self.controller.setHovering(inside)
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown], handler: update) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { update($0); return $0 }) {
+            monitors.append(local)
+        }
+        let inside = islandContains(NSEvent.mouseLocation)
+        ignoresMouseEvents = !inside
+        controller.setHovering(inside)
+    }
+
+    private func islandContains(_ point: NSPoint) -> Bool {
+        let r = controller.islandRect
+        let onScreen = NSRect(x: frame.minX + r.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
+        return onScreen.contains(point)
+    }
+}
+
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}

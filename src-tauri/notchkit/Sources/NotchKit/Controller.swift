@@ -1,0 +1,507 @@
+// The dictation state machine, the words the island says, and its exact
+// size in every state. Everything here runs on the main thread.
+
+import AppKit
+import SwiftUI
+
+enum Phase: Equatable {
+    case idle, listening, writing, done, note, card
+}
+
+struct NotchMetrics: Equatable {
+    /// Width of the camera notch (or a small gap on screens without one).
+    var width: CGFloat
+    /// Height of the band the island's top row lives in.
+    var height: CGFloat
+    var hasNotch: Bool
+}
+
+// MARK: - what the island says
+
+struct Note: Equatable {
+    enum Tone: Equatable { case plain, hint, warning, error, success }
+
+    enum Action: Equatable {
+        case microphoneSettings, openUtter
+        var title: String {
+            switch self {
+            case .microphoneSettings: return "Open Settings"
+            case .openUtter: return "Open Utter"
+            }
+        }
+    }
+
+    var text: String
+    var symbol: String? = nil
+    var tone: Tone = .plain
+    var action: Action? = nil
+}
+
+extension Note {
+    static let handsFreeHint = Note(text: "Double-tap B to talk hands-free", tone: .hint)
+    static let handsFreeOn = Note(text: "Hands-free on. Tap B when you're done.", symbol: "lock.fill", tone: .hint)
+    static let cantHear = Note(text: "Can't hear you. Check your mic.", symbol: "mic.slash.fill", tone: .warning)
+    static let nothingHeard = Note(text: "Didn't catch that. Try again.", symbol: "waveform.slash", tone: .warning)
+    static let modelLoading = Note(text: "Getting ready. Try again in a few seconds.", symbol: "hourglass")
+    static let modelMissing = Note(text: "Download the speech model to start.", symbol: "arrow.down.circle.fill", action: .openUtter)
+    static let micAsk = Note(text: "Allow microphone access, then try again.", symbol: "mic.fill")
+    static let micOff = Note(text: "Utter can't use your microphone.", symbol: "mic.slash.fill", tone: .error, action: .microphoneSettings)
+    static let micFailed = Note(text: "Couldn't open your microphone. Try again.", symbol: "mic.slash.fill", tone: .error)
+    static let transcriptionFailed = Note(text: "Couldn't turn that into text. Try again.", symbol: "exclamationmark.triangle.fill", tone: .warning)
+    static let copied = Note(text: "Copied. Paste it with ⌘V.", symbol: "checkmark.circle.fill", tone: .success)
+}
+
+// MARK: - sizes
+
+/// The island's design tokens, in points.
+enum Island {
+    static let wing: CGFloat = 48            // each side of the notch while listening
+    static let wingInset: CGFloat = 10       // content inset from the outer edge
+    static let shoulder: CGFloat = 6         // outward flare where it meets the screen edge
+    static let compactRadius: CGFloat = 12
+    static let noteRadius: CGFloat = 20
+    static let cardRadius: CGFloat = 24
+    static let notePadding: CGFloat = 16
+    static let maxNoteWidth: CGFloat = 440
+    static let cardWidth: CGFloat = 392
+    static let cardPadding: CGFloat = 18
+    static let bodyLineSpacing: CGFloat = 3
+    static let maxBodyLines: CGFloat = 7
+
+    static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    static let actionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    static let bodyFont = NSFont.systemFont(ofSize: 14)
+}
+
+struct IslandLayout: Equatable {
+    var size: CGSize
+    var radius: CGFloat
+    var shoulder: CGFloat
+}
+
+struct NoteRow: Equatable {
+    var textWidth: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+}
+
+enum Measure {
+    static func text(_ string: String, font: NSFont, maxWidth: CGFloat, lineSpacing: CGFloat = 0) -> CGSize {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = lineSpacing
+        let rect = (string as NSString).boundingRect(
+            with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: style]
+        )
+        return CGSize(width: ceil(rect.width) + 2, height: ceil(rect.height))
+    }
+}
+
+// MARK: - motion
+
+enum Motion {
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Growing out of the notch: quick, with a little liquid overshoot.
+    static var open: Animation { reduced ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72) }
+    /// Changing shape while already open.
+    static var morph: Animation { reduced ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.8) }
+    /// Tucking back into the notch: no bounce.
+    static var close: Animation { reduced ? .easeIn(duration: 0.16) : .spring(response: 0.34, dampingFraction: 1) }
+}
+
+/// Mic loudness, read every frame by the waveform. Kept out of `Controller`
+/// so 60 updates a second don't re-render the whole island.
+final class LevelMeter {
+    static let shared = LevelMeter()
+    var level: CGFloat = 0
+}
+
+// MARK: - controller
+
+final class Controller: ObservableObject {
+    static let shared = Controller()
+
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var note: Note?
+    @Published private(set) var locked = false
+    @Published private(set) var appIcon: NSImage?
+    @Published private(set) var cardText = ""
+    @Published private(set) var visible = false
+    @Published private(set) var shakes: CGFloat = 0
+    @Published var metrics = NotchMetrics(width: 8, height: 30, hasNotch: false)
+
+    var holdDelay: TimeInterval = 0.25
+    private(set) var armed = false
+
+    private var micOpen = false
+    private var pendingProblem: Note?
+    private var panel: IslandPanel?
+    private var quietSince: Date?
+    private var hovering = false
+    private var hintWork: DispatchWorkItem?
+    private var noteWork: DispatchWorkItem?
+    private var closeWork: DispatchWorkItem?
+    private var hideWork: DispatchWorkItem?
+
+    var capturesEscape: Bool { armed || phase == .listening || phase == .card }
+
+    private var usedHandsFree: Bool {
+        get { UserDefaults.standard.bool(forKey: "utter.usedHandsFree") }
+        set { UserDefaults.standard.set(newValue, forKey: "utter.usedHandsFree") }
+    }
+
+    private var hintsShown: Int {
+        get { UserDefaults.standard.integer(forKey: "utter.hintsShown") }
+        set { UserDefaults.standard.set(newValue, forKey: "utter.hintsShown") }
+    }
+
+    func setUp() {
+        guard panel == nil else { return }
+        let panel = IslandPanel(controller: self)
+        self.panel = panel
+        panel.place()
+        panel.orderFrontRegardless()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.panel?.place() }
+        // Dictation is the whole point of the app, so ask for the mic up front
+        // rather than on the first (then lost) attempt.
+        Microphone.request()
+    }
+
+    private func after(_ seconds: TimeInterval, _ block: @escaping () -> Void) -> DispatchWorkItem {
+        let work = DispatchWorkItem(block: block)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        return work
+    }
+
+    private func cancelTimers() {
+        [hintWork, noteWork, closeWork, hideWork].forEach { $0?.cancel() }
+    }
+
+    // MARK: geometry
+
+    var layout: IslandLayout {
+        let band = metrics.height
+        let compact = metrics.width + 2 * Island.wing
+        switch phase {
+        case .idle:
+            // Tucked away: exactly the notch, or a sliver above the screen.
+            return metrics.hasNotch
+                ? IslandLayout(size: CGSize(width: metrics.width, height: band), radius: 8, shoulder: 0)
+                : IslandLayout(size: CGSize(width: compact * 0.5, height: 0), radius: 0, shoulder: 0)
+        case .listening, .writing, .done:
+            guard let note else {
+                return IslandLayout(size: CGSize(width: compact, height: band), radius: Island.compactRadius, shoulder: Island.shoulder)
+            }
+            let row = noteRow(note)
+            return IslandLayout(
+                size: CGSize(width: max(compact, row.width), height: band + 2 + row.height + 11),
+                radius: Island.noteRadius, shoulder: Island.shoulder)
+        case .note:
+            let row = noteRow(note ?? .nothingHeard)
+            return IslandLayout(
+                size: CGSize(width: max(compact, row.width), height: band + 2 + row.height + 13),
+                radius: Island.noteRadius, shoulder: Island.shoulder)
+        case .card:
+            let height = band + 6 + 16 + 8 + cardBodyHeight + 14 + 28 + 16
+            return IslandLayout(size: CGSize(width: Island.cardWidth, height: height),
+                                radius: Island.cardRadius, shoulder: Island.shoulder)
+        }
+    }
+
+    /// Where the island is inside the panel, for hit-testing clicks.
+    var islandRect: CGRect {
+        let size = layout.size
+        return CGRect(x: (IslandPanel.size.width - size.width) / 2, y: 0, width: size.width, height: size.height)
+    }
+
+    func noteRow(_ note: Note) -> NoteRow {
+        let font = note.tone == .hint ? Island.hintFont : Island.noteFont
+        let symbol: CGFloat = note.symbol == nil ? 0 : 16 + 7
+        let action: CGFloat = note.action.map { Measure.text($0.title, font: Island.actionFont, maxWidth: 200).width + 24 + 10 } ?? 0
+        let available = Island.maxNoteWidth - 2 * Island.notePadding - symbol - action
+        let text = Measure.text(note.text, font: font, maxWidth: available)
+        let height = max(text.height, note.action == nil ? 16 : 26)
+        return NoteRow(textWidth: text.width, width: 2 * Island.notePadding + symbol + text.width + action, height: height)
+    }
+
+    var cardBodyHeight: CGFloat {
+        let width = Island.cardWidth - 2 * Island.cardPadding
+        let measured = Measure.text(cardText, font: Island.bodyFont, maxWidth: width, lineSpacing: Island.bodyLineSpacing).height + 2
+        let line = NSLayoutManager().defaultLineHeight(for: Island.bodyFont) + Island.bodyLineSpacing
+        return min(measured, line * Island.maxBodyLines)
+    }
+
+    // MARK: driven by the keyboard
+
+    /// B went down while not typing: open the mic quietly, show nothing yet.
+    func arm() {
+        guard !armed, phase != .listening, phase != .writing else { return }
+        armed = true
+        pendingProblem = nil
+        let app = NSWorkspace.shared.frontmostApplication
+        appIcon = app?.icon
+        if let pid = app?.processIdentifier { Focus.enableAccessibility(for: pid) }
+        if Microphone.allowed {
+            micOpen = true
+            Bridge.start?()
+        }
+    }
+
+    /// It was just a "b": close the mic and throw the audio away.
+    func disarm() {
+        guard armed, phase != .listening else { return }
+        armed = false
+        pendingProblem = nil
+        closeMic(transcribe: false)
+    }
+
+    private func closeMic(transcribe: Bool) {
+        guard micOpen else { return }
+        micOpen = false
+        Bridge.stop?(transcribe)
+    }
+
+    func beginListening(handsFree: Bool) {
+        if !armed { arm() }
+        guard armed else { return }
+        if let problem = pendingProblem ?? microphoneProblem() {
+            pendingProblem = nil
+            armed = false
+            closeMic(transcribe: false)
+            show(problem)
+            return
+        }
+
+        cancelTimers()
+        quietSince = nil
+        LevelMeter.shared.level = 0
+        panel?.setInteractive(false)
+        panel?.place()
+        visible = true
+        withAnimation(phase == .idle ? Motion.open : Motion.morph) {
+            note = handsFree ? .handsFreeOn : nil
+            locked = handsFree
+            phase = .listening
+        }
+        Sounds.shared.play(.start)
+        log("listening\(handsFree ? " (hands-free)" : "")")
+
+        if handsFree {
+            usedHandsFree = true
+            clear(.handsFreeOn, after: 2.2)
+        } else if !usedHandsFree, hintsShown < 3 {
+            hintWork = after(1.2) { [weak self] in
+                guard let self, self.phase == .listening, !self.locked, self.note == nil else { return }
+                self.hintsShown += 1
+                withAnimation(Motion.morph) { self.note = .handsFreeHint }
+                self.clear(.handsFreeHint, after: 3.5)
+            }
+        }
+    }
+
+    private func microphoneProblem() -> Note? {
+        switch Microphone.status {
+        case .authorized: return nil
+        case .notDetermined:
+            Microphone.request()
+            return .micAsk
+        default:
+            return .micOff
+        }
+    }
+
+    func finish() {
+        guard phase == .listening else { return }
+        armed = false
+        cancelTimers()
+        Sounds.shared.play(.stop)
+        withAnimation(Motion.morph) {
+            note = nil
+            locked = false
+            phase = .writing
+        }
+        log("writing")
+        closeMic(transcribe: true)
+    }
+
+    func cancel() {
+        if phase == .card { dismissCard(); return }
+        guard armed || phase == .listening else { return }
+        let wasVisible = phase == .listening
+        armed = false
+        pendingProblem = nil
+        closeMic(transcribe: false)
+        log("cancelled")
+        if wasVisible {
+            Sounds.shared.play(.stop)
+            close()
+        }
+    }
+
+    // MARK: driven by Rust
+
+    func receiveLevel(_ value: CGFloat) {
+        let meter = LevelMeter.shared
+        meter.level += (value - meter.level) * (value > meter.level ? 0.5 : 0.18)
+        guard phase == .listening else { return }
+        if meter.level < 0.1 {
+            if quietSince == nil { quietSince = Date() }
+            if let since = quietSince, Date().timeIntervalSince(since) > 3,
+               note == nil || note == .handsFreeHint {
+                withAnimation(Motion.morph) { note = .cantHear }
+            }
+        } else {
+            quietSince = nil
+            if note == .cantHear { withAnimation(Motion.morph) { note = nil } }
+        }
+    }
+
+    func receiveResult(_ text: String) {
+        guard phase == .writing else {
+            log("result ignored (island was \(phase))")
+            return
+        }
+        if text.isEmpty {
+            show(.nothingHeard)
+            return
+        }
+        let focus = Focus.editableFocus()
+        log("result: \(text.count) chars, text field: \(focus.map { $0 ? "yes" : "no" } ?? "can't tell") (\(Focus.lastReason))")
+        if focus == false {
+            openCard(text)
+        } else {
+            Paster.paste(Focus.spaced(text))
+            withAnimation(Motion.morph) { phase = .done }
+            autoClose(after: 0.8)
+        }
+    }
+
+    func receiveProblem(_ problem: Problem) {
+        let note: Note
+        switch problem {
+        case .modelLoading: note = .modelLoading
+        case .modelMissing: note = .modelMissing
+        case .microphone: note = Microphone.allowed ? .micFailed : .micOff
+        case .transcription: note = .transcriptionFailed
+        }
+        if problem == .microphone || problem == .modelLoading || problem == .modelMissing { micOpen = false }
+        if phase == .listening || phase == .writing {
+            armed = false
+            show(note)
+        } else if armed {
+            // B is down but might still turn out to be a typed "b"; only
+            // explain the problem if it becomes a hold.
+            pendingProblem = note
+        } else {
+            log("problem while idle: \(problem)")
+        }
+    }
+
+    // MARK: notes
+
+    private func show(_ note: Note) {
+        log("note: \(note.text)")
+        cancelTimers()
+        panel?.place()
+        visible = true
+        withAnimation(phase == .idle ? Motion.open : Motion.morph) {
+            self.note = note
+            locked = false
+            phase = .note
+        }
+        if note.tone == .error && !Motion.reduced {
+            withAnimation(.linear(duration: 0.42)) { shakes += 1 }
+        }
+        if note.action != nil {
+            panel?.setInteractive(true)
+            autoClose(after: 5)
+        } else {
+            panel?.setInteractive(false)
+            autoClose(after: 2.2)
+        }
+    }
+
+    /// Clears a passing note while listening, if it's still the one showing.
+    private func clear(_ which: Note, after seconds: TimeInterval) {
+        noteWork?.cancel()
+        noteWork = after(seconds) { [weak self] in
+            guard let self, self.phase == .listening, self.note == which else { return }
+            withAnimation(Motion.morph) { self.note = nil }
+        }
+    }
+
+    func perform(_ action: Note.Action) {
+        log("note action: \(action.title)")
+        switch action {
+        case .microphoneSettings: Microphone.openSettings()
+        case .openUtter: Controller.openMainWindow()
+        }
+        close()
+    }
+
+    static func openMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        for window in NSApp.windows where window.title == "Utter" {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    // MARK: closing
+
+    /// Close after a pause, but never while the pointer is over the island.
+    private func autoClose(after seconds: TimeInterval) {
+        closeWork?.cancel()
+        closeWork = after(seconds) { [weak self] in
+            guard let self else { return }
+            if self.hovering { self.autoClose(after: 1.2) } else { self.close() }
+        }
+    }
+
+    func close() {
+        cancelTimers()
+        panel?.setInteractive(false)
+        withAnimation(Motion.close) {
+            phase = .idle
+            note = nil
+            locked = false
+        }
+        hideWork = after(0.6) { [weak self] in
+            guard let self, self.phase == .idle else { return }
+            self.visible = false
+        }
+    }
+
+    func setHovering(_ inside: Bool) {
+        hovering = inside
+    }
+
+    // MARK: the no-text-field card
+
+    private func openCard(_ text: String) {
+        cardText = text
+        withAnimation(Motion.morph) {
+            note = nil
+            phase = .card
+        }
+        panel?.setInteractive(true)
+        autoClose(after: 20)
+    }
+
+    func copyCard() {
+        guard phase == .card else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(cardText, forType: .string)
+        log("copied from card")
+        show(.copied)
+    }
+
+    func dismissCard() {
+        guard phase == .card else { return }
+        close()
+    }
+}
