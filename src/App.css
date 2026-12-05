@@ -129,6 +129,11 @@ kbd {
   letter-spacing: -0.015em;
 }
 
+.logo {
+  flex: none;
+  filter: drop-shadow(0 3px 10px rgba(61, 125, 255, 0.35));
+}
+
 .nav {
   list-style: none;
   margin: 0;

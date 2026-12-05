@@ -147,24 +147,31 @@ export const HistoryIcon = icon(
   </>,
 );
 
-/// Utter's mark: five bars of a voice, in a rounded square.
-export function Logo({ size = 26 }: { size?: number }) {
+/** The app icon's rounded square (Apple's continuous corners), in the icon's 1024 space. */
+const ICON_BODY = "M382.80,100 L641.20,100 C722.63,100 763.34,104.53 807.17,113.86 C855.03,131.28 892.72,168.97 910.14,216.83 C919.47,260.66 924,301.37 924,382.80 L924,641.20 C924,722.63 919.47,763.34 910.14,807.17 C892.72,855.03 855.03,892.72 807.17,910.14 C763.34,919.47 722.63,924 641.20,924 L382.80,924 C301.37,924 260.66,919.47 216.83,910.14 C168.97,892.72 131.28,855.03 113.86,807.17 C104.53,763.34 100,722.63 100,641.20 L100,382.80 C100,301.37 104.53,260.66 113.86,216.83 C131.28,168.97 168.97,131.28 216.83,113.86 C260.66,104.53 301.37,100 382.80,100Z";
+
+/**
+ * Utter's logo: a microphone held by a U, white on the Aurora gradient.
+ * Same drawing as the app icon (design/icon.swift), without its shadow margin.
+ */
+export function Logo({ size = 28 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 26 26" aria-hidden>
+    <svg width={size} height={size} viewBox="100 100 824 824" className="logo" aria-hidden>
       <defs>
-        <linearGradient id="utter-logo" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#7BDCFF" />
-          <stop offset="1" stopColor="#1E8BFF" />
+        <linearGradient id="utter-body" gradientUnits="userSpaceOnUse" x1="170" y1="110" x2="854" y2="914">
+          <stop offset="0" stopColor="#7AE6FF" />
+          <stop offset="0.5" stopColor="#3D7DFF" />
+          <stop offset="1" stopColor="#6A35FF" />
         </linearGradient>
+        <radialGradient id="utter-light" gradientUnits="userSpaceOnUse" cx="290" cy="160" r="660">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.34" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0" />
+        </radialGradient>
       </defs>
-      <rect width="26" height="26" rx="7.5" fill="url(#utter-logo)" />
-      <g stroke="#fff" strokeWidth="2.2" strokeLinecap="round">
-        <path d="M7 11.5v3" />
-        <path d="M10 9v8" />
-        <path d="M13 6.5v13" />
-        <path d="M16 9v8" />
-        <path d="M19 11.5v3" />
-      </g>
+      <path d={ICON_BODY} fill="url(#utter-body)" />
+      <path d={ICON_BODY} fill="url(#utter-light)" />
+      <path d="M332,494 V534 A180,180 0 0 0 692,534 V494" fill="none" stroke="#fff" strokeWidth="92" strokeLinecap="round" />
+      <rect x="442" y="264" width="140" height="340" rx="70" fill="#fff" />
     </svg>
   );
 }

@@ -96,6 +96,22 @@ cd src-tauri && cargo run --release --example transcribe -- \
   ~/Library/Application\ Support/app.utter.desktop/models/ggml-large-v3-turbo-q5_0.bin /tmp/t.wav en
 ```
 
+### App icon
+
+`design/icon.swift` draws the icon (a microphone held by a U, on the Aurora gradient) in Core Graphics,
+following Apple's macOS template: 1024 px canvas, 824 px rounded square with continuous corners, 100 px
+margin. Icons that don't fill that shape get shrunk onto a gray tile in macOS 26. It also draws the
+menu bar mark (`src-tauri/icons/tray.png`, a template image). `design/icon-1024-sunset.png` is the
+alternative color. To change the icon:
+
+```bash
+cd design && swiftc icon.swift -o /tmp/utter-icon && /tmp/utter-icon . aurora   # or sunset
+mv icon-aurora.png icon-1024.png && cp tray@2x.png ../src-tauri/icons/tray.png && cd ..
+npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/icons/ios src-tauri/icons/64x64.png
+```
+
+The window's logo (`Logo` in `src/icons.tsx`) is the same drawing in SVG.
+
 ### Build notes
 
 - **`tapi error: malformed file ... MacOSX27.0.sdk`** when linking: the command-line tools default to a
@@ -125,7 +141,6 @@ cd src-tauri && cargo run --release --example transcribe -- \
 - Check the island on screen and tune motion and sizes by eye.
 - Verify that pasting into Electron and Chrome apps (Slack, VS Code, Claude) goes straight in, rather
   than showing the card.
-- An app icon (it's still the Tauri default).
 - Menu-bar-only app (no Dock icon), launch at login, a sounds on/off setting.
 - First dictation after launch: the mic takes about 0.4 s to open the first time, so the first word can
   be clipped.
