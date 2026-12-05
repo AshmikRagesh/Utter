@@ -35,6 +35,8 @@ struct Note: Equatable {
     var symbol: String? = nil
     var tone: Tone = .plain
     var action: Action? = nil
+    /// A key to show as a keycap after the text, like "⌘V".
+    var keycap: String? = nil
 }
 
 extension Note {
@@ -48,30 +50,33 @@ extension Note {
     static let micOff = Note(text: "Utter can't use your microphone.", symbol: "mic.slash.fill", tone: .error, action: .microphoneSettings)
     static let micFailed = Note(text: "Couldn't open your microphone. Try again.", symbol: "mic.slash.fill", tone: .error)
     static let transcriptionFailed = Note(text: "Couldn't turn that into text. Try again.", symbol: "exclamationmark.triangle.fill", tone: .warning)
-    static let copied = Note(text: "Copied. Paste it with ⌘V.", symbol: "checkmark.circle.fill", tone: .success)
+    static let copied = Note(text: "Copied to clipboard", symbol: "doc.on.clipboard.fill", keycap: "⌘V")
 }
 
 // MARK: - sizes
 
 /// The island's design tokens, in points.
 enum Island {
-    static let wing: CGFloat = 48            // each side of the notch while listening
-    static let wingInset: CGFloat = 10       // content inset from the outer edge
+    static let wing: CGFloat = 80            // each side of the notch while listening
+    static let wingInset: CGFloat = 16       // content inset from the outer edge
+    static let drop: CGFloat = 6             // how far the listening island hangs below the notch
     static let shoulder: CGFloat = 6         // outward flare where it meets the screen edge
-    static let compactRadius: CGFloat = 12
+    static let compactRadius: CGFloat = 16
     static let noteRadius: CGFloat = 20
-    static let cardRadius: CGFloat = 24
+    static let cardRadius: CGFloat = 26
     static let notePadding: CGFloat = 16
     static let maxNoteWidth: CGFloat = 440
-    static let cardWidth: CGFloat = 392
-    static let cardPadding: CGFloat = 18
-    static let bodyLineSpacing: CGFloat = 3
-    static let maxBodyLines: CGFloat = 7
+    static let cardWidth: CGFloat = 420
+    static let cardPadding: CGFloat = 20
+    static let cardTextInset: CGFloat = 12   // padding inside the panel that holds your words
+    static let bodyLineSpacing: CGFloat = 4
+    static let maxBodyLines: CGFloat = 6
 
     static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let actionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    static let bodyFont = NSFont.systemFont(ofSize: 14)
+    static let keycapFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+    static let bodyFont = NSFont.systemFont(ofSize: 15)
 }
 
 struct IslandLayout: Equatable {
@@ -104,11 +109,11 @@ enum Measure {
 enum Motion {
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Growing out of the notch: quick, with a little liquid overshoot.
-    static var open: Animation { reduced ? .easeOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72) }
+    static var open: Animation { reduced ? .easeOut(duration: 0.2) : .spring(response: 0.46, dampingFraction: 0.74) }
     /// Changing shape while already open.
-    static var morph: Animation { reduced ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.8) }
+    static var morph: Animation { reduced ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.84) }
     /// Tucking back into the notch: no bounce.
-    static var close: Animation { reduced ? .easeIn(duration: 0.16) : .spring(response: 0.34, dampingFraction: 1) }
+    static var close: Animation { reduced ? .easeIn(duration: 0.16) : .spring(response: 0.38, dampingFraction: 0.94) }
 }
 
 /// Mic loudness, read every frame by the waveform. Kept out of `Controller`
@@ -169,6 +174,12 @@ final class Controller: ObservableObject {
         // Dictation is the whole point of the app, so ask for the mic up front
         // rather than on the first (then lost) attempt.
         Microphone.request()
+
+        // Design preview: `defaults write app.utter.desktop utter.preview card`
+        // (or listening, writing, done, note), then launch Utter.
+        if let state = UserDefaults.standard.string(forKey: "utter.preview") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.preview(state) }
+        }
     }
 
     private func after(_ seconds: TimeInterval, _ block: @escaping () -> Void) -> DispatchWorkItem {
@@ -179,6 +190,7 @@ final class Controller: ObservableObject {
 
     private func cancelTimers() {
         [hintWork, noteWork, closeWork, hideWork].forEach { $0?.cancel() }
+        stopWatchingFocus()
     }
 
     // MARK: geometry
@@ -193,12 +205,13 @@ final class Controller: ObservableObject {
                 ? IslandLayout(size: CGSize(width: metrics.width, height: band), radius: 8, shoulder: 0)
                 : IslandLayout(size: CGSize(width: compact * 0.5, height: 0), radius: 0, shoulder: 0)
         case .listening, .writing, .done:
+            let top = band + Island.drop
             guard let note else {
-                return IslandLayout(size: CGSize(width: compact, height: band), radius: Island.compactRadius, shoulder: Island.shoulder)
+                return IslandLayout(size: CGSize(width: compact, height: top), radius: Island.compactRadius, shoulder: Island.shoulder)
             }
             let row = noteRow(note)
             return IslandLayout(
-                size: CGSize(width: max(compact, row.width), height: band + 2 + row.height + 11),
+                size: CGSize(width: max(compact, row.width), height: top + 2 + row.height + 12),
                 radius: Island.noteRadius, shoulder: Island.shoulder)
         case .note:
             let row = noteRow(note ?? .nothingHeard)
@@ -206,7 +219,8 @@ final class Controller: ObservableObject {
                 size: CGSize(width: max(compact, row.width), height: band + 2 + row.height + 13),
                 radius: Island.noteRadius, shoulder: Island.shoulder)
         case .card:
-            let height = band + 6 + 16 + 8 + cardBodyHeight + 14 + 28 + 16
+            // Matches CardView: title, hint, your words in a panel, buttons.
+            let height = band + 10 + 17 + 2 + 15 + 12 + (2 * Island.cardTextInset + cardBodyHeight) + 14 + 30 + 18
             return IslandLayout(size: CGSize(width: Island.cardWidth, height: height),
                                 radius: Island.cardRadius, shoulder: Island.shoulder)
         }
@@ -222,14 +236,15 @@ final class Controller: ObservableObject {
         let font = note.tone == .hint ? Island.hintFont : Island.noteFont
         let symbol: CGFloat = note.symbol == nil ? 0 : 16 + 7
         let action: CGFloat = note.action.map { Measure.text($0.title, font: Island.actionFont, maxWidth: 200).width + 24 + 10 } ?? 0
-        let available = Island.maxNoteWidth - 2 * Island.notePadding - symbol - action
+        let keycap: CGFloat = note.keycap.map { Measure.text($0, font: Island.keycapFont, maxWidth: 100).width + 12 + 8 } ?? 0
+        let available = Island.maxNoteWidth - 2 * Island.notePadding - symbol - action - keycap
         let text = Measure.text(note.text, font: font, maxWidth: available)
         let height = max(text.height, note.action == nil ? 16 : 26)
-        return NoteRow(textWidth: text.width, width: 2 * Island.notePadding + symbol + text.width + action, height: height)
+        return NoteRow(textWidth: text.width, width: 2 * Island.notePadding + symbol + text.width + action + keycap, height: height)
     }
 
     var cardBodyHeight: CGFloat {
-        let width = Island.cardWidth - 2 * Island.cardPadding
+        let width = Island.cardWidth - 2 * Island.cardPadding - 2 * Island.cardTextInset
         let measured = Measure.text(cardText, font: Island.bodyFont, maxWidth: width, lineSpacing: Island.bodyLineSpacing).height + 2
         let line = NSLayoutManager().defaultLineHeight(for: Island.bodyFont) + Island.bodyLineSpacing
         return min(measured, line * Island.maxBodyLines)
@@ -378,7 +393,7 @@ final class Controller: ObservableObject {
             // still works if the paste went nowhere.
             Paster.paste(Focus.spaced(text), keep: focus == nil)
             withAnimation(Motion.morph) { phase = .done }
-            autoClose(after: 0.8)
+            autoClose(after: 0.9)
         }
     }
 
@@ -490,7 +505,40 @@ final class Controller: ObservableObject {
             phase = .card
         }
         panel?.setInteractive(true)
-        autoClose(after: 20)
+        autoClose(after: 25)
+        watchFocus()
+    }
+
+    // While the card is open, clicking into any text field pastes it there.
+    private var focusTimer: Timer?
+    private var accessibleApp: pid_t = 0
+
+    private func watchFocus() {
+        stopWatchingFocus()
+        focusTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            guard let self, self.phase == .card else { self?.stopWatchingFocus(); return }
+            if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != self.accessibleApp {
+                self.accessibleApp = app.processIdentifier
+                Focus.enableAccessibility(for: app.processIdentifier)
+            }
+            guard Focus.editableFocus() == true else { return }
+            log("text field clicked while the card was open (\(Focus.lastReason)): pasting")
+            self.pasteFromCard()
+        }
+    }
+
+    private func stopWatchingFocus() {
+        focusTimer?.invalidate()
+        focusTimer = nil
+    }
+
+    private func pasteFromCard() {
+        cancelTimers()
+        panel?.setInteractive(false)
+        Paster.paste(Focus.spaced(cardText))
+        appIcon = NSWorkspace.shared.frontmostApplication?.icon
+        withAnimation(Motion.morph) { phase = .done }
+        autoClose(after: 0.9)
     }
 
     func copyCard() {
@@ -505,5 +553,40 @@ final class Controller: ObservableObject {
     func dismissCard() {
         guard phase == .card else { return }
         close()
+    }
+}
+
+// MARK: - design preview
+
+extension Controller {
+    /// Shows one state on screen for 20 seconds with made-up content, without
+    /// touching the mic, the keyboard or other apps. For tuning the visuals.
+    func preview(_ state: String) {
+        log("preview: \(state)")
+        appIcon = NSWorkspace.shared.icon(forFile: "/System/Applications/TextEdit.app")
+        cardText = "Remind me to call the bank tomorrow morning, and ask them about the international transfer fees."
+        panel?.place()
+        visible = true
+        let start = Date()
+        let voice = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { timer in
+            let t = Date().timeIntervalSince(start)
+            if t > 20 { timer.invalidate(); return }
+            let syllables = max(0, sin(t * 7.3) * sin(t * 2.1 + 1))
+            self.receiveLevel(CGFloat(0.3 + 0.55 * syllables + 0.1 * Double.random(in: 0...1)))
+        }
+        withAnimation(Motion.open) {
+            switch state {
+            case "writing": phase = .writing
+            case "done": phase = .done
+            case "card": phase = .card
+            case "note": phase = .note; note = .micOff
+            case "copied": phase = .note; note = .copied
+            default: phase = .listening
+            }
+        }
+        closeWork = after(20) { [weak self] in
+            voice.invalidate()
+            self?.close()
+        }
     }
 }

@@ -1,278 +1,284 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { call, on } from "./api";
+import type { Entry, Phase, Status } from "./model";
+import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
+import { Home } from "./Home";
+import { Dictionary } from "./Dictionary";
+import { Settings } from "./Settings";
 import "./App.css";
 
-type Phase = "idle" | "recording" | "transcribing";
+export type Page = "home" | "dictionary" | "settings";
 
-type Entry = {
+export type Toast = {
+  id: number;
   text: string;
-  at_ms: number;
-  audio_seconds: number;
-  took_ms: number;
+  tone?: "error";
+  action?: { label: string; run: () => void };
 };
 
-type Status = {
-  phase: Phase;
-  model_downloaded: boolean;
-  model_ready: boolean;
-  model_loading: boolean;
-  history: Entry[];
-  language: string;
-  vocabulary: string;
-  model_name: string;
-  accessibility: boolean;
-  microphone: "not_asked" | "denied" | "allowed";
-};
-
-const LANGUAGES: [string, string][] = [
-  ["en", "English"],
-  ["auto", "Detect automatically"],
-  ["hi", "Hindi"],
-  ["es", "Spanish"],
-  ["fr", "French"],
-  ["de", "German"],
-  ["pt", "Portuguese"],
-  ["it", "Italian"],
-  ["nl", "Dutch"],
-  ["ru", "Russian"],
-  ["ar", "Arabic"],
-  ["zh", "Chinese"],
-  ["ja", "Japanese"],
-  ["ko", "Korean"],
-  ["ta", "Tamil"],
-  ["ml", "Malayalam"],
-  ["bn", "Bengali"],
-  ["ur", "Urdu"],
-  ["tr", "Turkish"],
-  ["id", "Indonesian"],
+const NAV: { id: Page; label: string; Icon: typeof HomeIcon; key: string }[] = [
+  { id: "home", label: "Home", Icon: HomeIcon, key: "1" },
+  { id: "dictionary", label: "Dictionary", Icon: BookIcon, key: "2" },
+  { id: "settings", label: "Settings", Icon: GearIcon, key: "3" },
 ];
 
-const MODEL_MB = 574;
+/** How long a deleted dictation can be brought back. */
+const UNDO_MS = 5000;
 
-function App() {
+export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
-  const [phase, setPhase] = useState<Phase>("idle");
-  const [level, setLevel] = useState(0);
   const [history, setHistory] = useState<Entry[]>([]);
-  const [download, setDownload] = useState<{ downloaded: number; total: number } | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<number | null>(null);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [page, setPage] = useState<Page>("home");
+  const [download, setDownload] = useState<number | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
+  const pendingDeletes = useRef(new Map<number, number>());
+  const scroller = useRef<HTMLDivElement>(null);
 
-  const refresh = async () => {
-    const s = await invoke<Status>("get_status");
-    setStatus(s);
-    setPhase(s.phase);
-    setHistory(s.history);
-  };
-
-  const needsSetup = !!status && (!status.accessibility || status.microphone !== "allowed");
+  // Each page starts at the top.
   useEffect(() => {
-    if (!needsSetup) return;
-    const id = setInterval(refresh, 1500);
-    return () => clearInterval(id);
-  }, [needsSetup]);
+    scroller.current?.scrollTo({ top: 0 });
+  }, [page]);
+
+  const refresh = useCallback(async () => {
+    const s = await call<Status>("get_status");
+    setStatus(s);
+    setHistory(s.history);
+    setPhase(s.phase);
+  }, []);
+
+  const showToast = useCallback((t: Omit<Toast, "id">) => setToast({ ...t, id: Date.now() }), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), toast.tone === "error" ? 8000 : UNDO_MS);
+    return () => clearTimeout(id);
+  }, [toast]);
 
   useEffect(() => {
     refresh();
     const unlisten = [
-      listen<Phase>("phase", (e) => {
-        setPhase(e.payload);
-        if (e.payload !== "recording") setLevel(0);
-        if (e.payload === "recording") setError(null);
-      }),
-      listen<number>("level", (e) => setLevel(e.payload)),
-      listen<Entry>("transcript", (e) => setHistory((h) => [e.payload, ...h].slice(0, 50))),
-      listen<{ downloaded: number; total: number }>("download-progress", (e) => setDownload(e.payload)),
-      listen<string>("app-error", (e) => setError(e.payload)),
-      listen("model-ready", () => refresh()),
+      on<Phase>("phase", setPhase),
+      on<Entry>("transcript", (entry) => setHistory((h) => [entry, ...h])),
+      on<{ downloaded: number; total: number }>("download-progress", (p) =>
+        setDownload(p.total ? p.downloaded / p.total : 0),
+      ),
+      on<string>("app-error", (text) => showToast({ text, tone: "error" })),
+      on("model-ready", () => refresh()),
     ];
+    // Coming back from System Settings: pick up new permissions right away.
+    window.addEventListener("focus", refresh);
     return () => {
-      unlisten.forEach((p) => p.then((fn) => fn()));
+      unlisten.forEach((p) => p.then((off) => off()));
+      window.removeEventListener("focus", refresh);
     };
+  }, [refresh, showToast]);
+
+  const needsPermission = !!status && (!status.accessibility || status.microphone !== "allowed");
+  useEffect(() => {
+    if (!needsPermission) return;
+    const id = setInterval(refresh, 1500);
+    return () => clearInterval(id);
+  }, [needsPermission, refresh]);
+
+  // ⌘1–3 switch pages, ⌘, opens Settings.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey) return;
+      const target = NAV.find((n) => n.key === e.key)?.id ?? (e.key === "," ? "settings" : null);
+      if (target) {
+        e.preventDefault();
+        setPage(target);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const startDownload = async () => {
-    setDownloading(true);
-    setError(null);
+    setDownload(0);
     try {
-      await invoke("download_model");
+      await call("download_model");
     } catch (e) {
-      setError(String(e));
+      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
     } finally {
-      setDownloading(false);
+      setDownload(null);
       refresh();
     }
   };
 
-  const copy = async (text: string, i: number) => {
-    await navigator.clipboard.writeText(text);
-    setCopied(i);
-    setTimeout(() => setCopied(null), 1200);
+  const unhide = (atMs: number) =>
+    setHidden((h) => {
+      const next = new Set(h);
+      next.delete(atMs);
+      return next;
+    });
+
+  // Deleting hides the dictation at once and really deletes it after the undo window.
+  const remove = (entry: Entry) => {
+    setHidden((h) => new Set(h).add(entry.at_ms));
+    const timer = window.setTimeout(async () => {
+      pendingDeletes.current.delete(entry.at_ms);
+      await call("delete_entry", { atMs: entry.at_ms });
+      setHistory((h) => h.filter((e) => e.at_ms !== entry.at_ms));
+      unhide(entry.at_ms);
+    }, UNDO_MS);
+    pendingDeletes.current.set(entry.at_ms, timer);
+    showToast({
+      text: "Dictation deleted",
+      action: {
+        label: "Undo",
+        run: () => {
+          clearTimeout(pendingDeletes.current.get(entry.at_ms));
+          pendingDeletes.current.delete(entry.at_ms);
+          unhide(entry.at_ms);
+          setToast(null);
+        },
+      },
+    });
   };
 
-  if (!status) return null;
+  const clearHistory = async () => {
+    pendingDeletes.current.forEach((timer) => clearTimeout(timer));
+    pendingDeletes.current.clear();
+    await call("clear_history");
+    setHistory([]);
+    setHidden(new Set());
+    showToast({ text: "History cleared" });
+  };
 
-  const ready = status.model_ready;
-  const pct = download && download.total ? Math.round((download.downloaded / download.total) * 100) : 0;
+  const setLanguage = (language: string) => {
+    setStatus((s) => s && { ...s, language });
+    call("set_language", { language });
+  };
+
+  const setVocabulary = (vocabulary: string) => {
+    setStatus((s) => s && { ...s, vocabulary });
+    call("set_vocabulary", { vocabulary });
+  };
+
+  const visible = useMemo(
+    () => history.filter((e) => !hidden.has(e.at_ms)).sort((a, b) => b.at_ms - a.at_ms),
+    [history, hidden],
+  );
 
   return (
-    <main className="app">
-      <header className="top">
-        <h1>Utter</h1>
-        <span className={`pill pill-${ready ? phase : "off"}`}>
-          {!ready ? "Not ready" : phase === "recording" ? "Listening" : phase === "transcribing" ? "Writing…" : "Ready"}
-        </span>
-      </header>
+    <div className="shell">
+      <nav className="sidebar" aria-label="Utter">
+        <div className="drag" data-tauri-drag-region />
+        <div className="brand">
+          <Logo />
+          <span>Utter</span>
+        </div>
+        <ul className="nav">
+          {NAV.map(({ id, label, Icon, key }) => (
+            <li key={id}>
+              <button
+                className={`nav-item${page === id ? " active" : ""}`}
+                aria-current={page === id ? "page" : undefined}
+                onClick={() => setPage(id)}
+              >
+                <Icon size={17} />
+                <span>{label}</span>
+                {id === "settings" && needsPermission && <span className="attention" aria-label="Needs attention" />}
+                <span className="shortcut">⌘{key}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="sidebar-foot">{status && <StatusCard status={status} phase={phase} />}</div>
+      </nav>
 
-      {!status.model_downloaded && (
-        <section className="card setup">
-          <h2>One-time setup</h2>
-          <p>
-            Utter turns speech into text right on this Mac. Nothing you say is sent anywhere. It needs a speech model
-            first ({MODEL_MB} MB).
-          </p>
-          {downloading ? (
-            <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-              <div className="progress-bar" style={{ width: `${pct}%` }} />
-              <span>{pct}%</span>
+      <main className="panel">
+        <div className="panel-bar" data-tauri-drag-region />
+        <div className="panel-scroll" ref={scroller}>
+          {status && (
+            <div className="page" key={page}>
+              {page === "home" && (
+                <Home status={status} history={visible} download={download} onDownload={startDownload} onRemove={remove} />
+              )}
+              {page === "dictionary" && <Dictionary vocabulary={status.vocabulary} onChange={setVocabulary} />}
+              {page === "settings" && (
+                <Settings
+                  status={status}
+                  count={visible.length}
+                  download={download}
+                  onDownload={startDownload}
+                  onLanguage={setLanguage}
+                  onClear={clearHistory}
+                />
+              )}
             </div>
-          ) : (
-            <button className="primary" onClick={startDownload}>
-              Download speech model
+          )}
+        </div>
+      </main>
+
+      {toast && (
+        <div className={`toast${toast.tone === "error" ? " toast-error" : ""}`} role="status" key={toast.id}>
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button className="toast-action" onClick={toast.action.run}>
+              {toast.action.label}
             </button>
           )}
-        </section>
-      )}
-
-      {status.model_downloaded && !ready && (
-        <section className="card">
-          <p className="muted">Loading the speech model… The first launch on a Mac can take about 15 seconds.</p>
-        </section>
-      )}
-
-      {ready && (
-        <section className="card hero">
-          <div className="keys">
-            <kbd>B</kbd>
-          </div>
-          <p>
-            Hold <strong>B</strong>, speak, let go. Your words appear where your cursor is.
-          </p>
-          <p className="muted small">
-            Double-tap B to talk hands-free, then tap B when you're done. Typing a “b” still works as usual.
-          </p>
-          {status.model_name && <p className="muted small">{status.model_name} · runs on this Mac</p>}
-          <div className={`meter ${phase}`} aria-hidden>
-            {Array.from({ length: 24 }).map((_, i) => {
-              const wave = Math.sin((i / 23) * Math.PI);
-              const h = phase === "recording" ? 4 + level * 36 * (0.35 + 0.65 * wave) : 4;
-              return <span key={i} style={{ height: `${h}px` }} />;
-            })}
-          </div>
-        </section>
-      )}
-
-      {status.microphone !== "allowed" && (
-        <div className="error" role="alert">
-          {status.microphone === "not_asked" ? (
-            <p>
-              <strong>Allow the microphone</strong> so Utter can hear you. It only listens while you hold B.
-            </p>
-          ) : (
-            <>
-              <p>
-                <strong>Microphone access is off,</strong> so Utter can't hear you.
-              </p>
-              <ol className="steps">
-                <li>Click the button below. System Settings opens on the Microphone page.</li>
-                <li>Switch on <strong>Utter</strong>.</li>
-                <li>Come back here. This message disappears by itself.</li>
-              </ol>
-            </>
-          )}
-          <button className="primary" onClick={() => invoke("allow_microphone")}>
-            {status.microphone === "not_asked" ? "Allow microphone" : "Open Microphone settings"}
+          <button className="icon-btn small" aria-label="Close" onClick={() => setToast(null)}>
+            <CloseIcon size={14} />
           </button>
         </div>
       )}
-
-      {!status.accessibility && (
-        <div className="error" role="alert">
-          <p>
-            <strong>Turn on Accessibility</strong> so Utter can use the B key and paste your words.
-          </p>
-          <ol className="steps">
-            <li>Click the button below. System Settings opens on the right page.</li>
-            <li>Find <strong>Utter</strong> in the list and switch it on. If it isn't listed, click <strong>+</strong>, open
-              the Applications folder, choose Utter.</li>
-            <li>Come back here. This message disappears by itself.</li>
-          </ol>
-          <button className="primary" onClick={() => invoke("open_accessibility_settings")}>
-            Open Accessibility settings
-          </button>
-        </div>
-      )}
-
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-
-      <section className="card settings">
-        <label>
-          <span>Language</span>
-          <select
-            defaultValue={status.language}
-            onChange={(e) => invoke("set_language", { language: e.target.value })}
-          >
-            {LANGUAGES.map(([code, name]) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Words to spell right</span>
-          <input
-            type="text"
-            placeholder="Names, brands, jargon, comma-separated"
-            defaultValue={status.vocabulary}
-            onBlur={(e) => invoke("set_vocabulary", { vocabulary: e.target.value })}
-          />
-        </label>
-      </section>
-
-      <section className="history">
-        <h2>Recent</h2>
-        {history.length === 0 ? (
-          <p className="muted">Everything you dictate is kept here too, until you quit Utter.</p>
-        ) : (
-          <ul>
-            {history.map((h, i) => (
-              <li key={h.at_ms}>
-                <p>{h.text}</p>
-                <div className="meta">
-                  <span>
-                    {new Date(h.at_ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ·{" "}
-                    {h.audio_seconds.toFixed(1)}s spoken · {(h.took_ms / 1000).toFixed(1)}s to write
-                  </span>
-                  <button className="link" onClick={() => copy(h.text, i)}>
-                    {copied === i ? "Copied" : "Copy"}
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <footer className="foot muted">Speech is turned into text on this Mac. Nothing you say leaves it.</footer>
-    </main>
+    </div>
   );
 }
 
-export default App;
+function StatusCard({ status, phase }: { status: Status; phase: Phase }) {
+  const setupNeeded = !status.model_downloaded || !status.accessibility || status.microphone !== "allowed";
+  let tone: string;
+  let title: string;
+  let hint: ReactNode;
+  if (setupNeeded) {
+    tone = "warn";
+    title = "Finish setting up";
+    hint = "A few quick steps on Home.";
+  } else if (!status.model_ready) {
+    tone = "loading";
+    title = "Getting ready…";
+    hint = "Loading the speech model.";
+  } else if (phase === "recording") {
+    tone = "live";
+    title = "Listening";
+    hint = "Speak naturally.";
+  } else if (phase === "transcribing") {
+    tone = "think";
+    title = "Writing…";
+    hint = "Turning speech into text.";
+  } else {
+    tone = "ready";
+    title = "Ready";
+    hint = (
+      <>
+        Hold <kbd>B</kbd> in any app to talk.
+      </>
+    );
+  }
+  const live = tone === "live" || tone === "think";
+  return (
+    <div className={`status status-${tone}`} role="status" aria-live="polite">
+      <div className="status-top">
+        {live ? (
+          <span className="mini-bars" aria-hidden>
+            <span />
+            <span />
+            <span />
+            <span />
+            <span />
+          </span>
+        ) : (
+          <span className="dot" aria-hidden />
+        )}
+        <span>{title}</span>
+      </div>
+      <p>{hint}</p>
+    </div>
+  );
+}

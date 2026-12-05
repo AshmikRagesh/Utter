@@ -4,12 +4,13 @@ pub mod log;
 pub mod model;
 pub mod notch;
 pub mod paste;
+pub mod store;
 pub mod transcribe;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// How long B must be held before it counts as "talk" rather than typing a b.
@@ -30,7 +31,10 @@ enum Phase {
     Transcribing,
 }
 
-#[derive(Clone, Serialize)]
+/// Most dictations kept on disk.
+const MAX_HISTORY: usize = 10_000;
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     text: String,
     at_ms: u64,
@@ -46,6 +50,19 @@ enum Rec {
     Running(audio::Recording),
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    language: String,
+    vocabulary: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { language: "en".into(), vocabulary: String::new() }
+    }
+}
+
 struct AppState {
     rec: Mutex<Rec>,
     engine: transcribe::Engine,
@@ -54,6 +71,7 @@ struct AppState {
     vocabulary: Mutex<String>,
     model_loading: Mutex<bool>,
     model_name: Mutex<String>,
+    user_name: String,
 }
 
 #[derive(Serialize)]
@@ -68,6 +86,7 @@ struct Status {
     vocabulary: String,
     accessibility: bool,
     microphone: notch::MicAccess,
+    user_name: String,
 }
 
 fn app() -> &'static AppHandle {
@@ -198,7 +217,8 @@ fn finish(captured: audio::Captured, transcribe: bool) {
                     };
                     let mut history = state.history.lock().unwrap();
                     history.insert(0, entry.clone());
-                    history.truncate(50);
+                    history.truncate(MAX_HISTORY);
+                    store::save(app(), store::HISTORY, &*history);
                     drop(history);
                     let _ = app().emit("transcript", entry);
                 }
@@ -265,6 +285,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
+        user_name: state.user_name.clone(),
     }
 }
 
@@ -276,13 +297,48 @@ async fn download_model(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_language(state: State<AppState>, language: String) {
+fn set_language(app: AppHandle, state: State<AppState>, language: String) {
     *state.language.lock().unwrap() = language;
+    save_settings(&app, &state);
 }
 
 #[tauri::command]
-fn set_vocabulary(state: State<AppState>, vocabulary: String) {
+fn set_vocabulary(app: AppHandle, state: State<AppState>, vocabulary: String) {
     *state.vocabulary.lock().unwrap() = vocabulary;
+    save_settings(&app, &state);
+}
+
+fn save_settings(app: &AppHandle, state: &AppState) {
+    let settings = Settings {
+        language: state.language.lock().unwrap().clone(),
+        vocabulary: state.vocabulary.lock().unwrap().clone(),
+    };
+    store::save(app, store::SETTINGS, &settings);
+}
+
+#[tauri::command]
+fn delete_entry(app: AppHandle, state: State<AppState>, at_ms: u64) {
+    let mut history = state.history.lock().unwrap();
+    history.retain(|e| e.at_ms != at_ms);
+    store::save(&app, store::HISTORY, &*history);
+}
+
+#[tauri::command]
+fn clear_history(app: AppHandle, state: State<AppState>) {
+    let mut history = state.history.lock().unwrap();
+    history.clear();
+    store::save(&app, store::HISTORY, &*history);
+}
+
+/// The user's first name from macOS, for the greeting. Empty if unknown.
+fn first_name() -> String {
+    std::process::Command::new("id")
+        .arg("-F")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|name| name.split_whitespace().next().map(str::to_string))
+        .unwrap_or_default()
 }
 
 fn open_settings_pane(pane: &str) {
@@ -357,10 +413,22 @@ pub fn run() {
             vocabulary: Mutex::new(String::new()),
             model_loading: Mutex::new(false),
             model_name: Mutex::new(String::new()),
+            user_name: first_name(),
         })
         .setup(|app| {
             let _ = APP.set(app.handle().clone());
             log!("Utter {} starting", app.package_info().version);
+            {
+                let state = app.state::<AppState>();
+                if let Some(history) = store::load::<Vec<Entry>>(app.handle(), store::HISTORY) {
+                    log!("loaded {} dictations", history.len());
+                    *state.history.lock().unwrap() = history;
+                }
+                if let Some(settings) = store::load::<Settings>(app.handle(), store::SETTINGS) {
+                    *state.language.lock().unwrap() = settings.language;
+                    *state.vocabulary.lock().unwrap() = settings.vocabulary;
+                }
+            }
             #[cfg(target_os = "macos")]
             notch::setup(on_start, on_stop, HOLD_MS);
             load_model_in_background(app.handle());
@@ -372,6 +440,8 @@ pub fn run() {
             download_model,
             set_language,
             set_vocabulary,
+            delete_entry,
+            clear_history,
             open_accessibility_settings,
             allow_microphone
         ])

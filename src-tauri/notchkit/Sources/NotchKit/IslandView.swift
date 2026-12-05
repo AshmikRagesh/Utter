@@ -28,7 +28,7 @@ struct IslandView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
-            band.frame(height: controller.metrics.height)
+            band.frame(height: controller.metrics.height + (showsWings ? Island.drop : 0))
             if phase == .card {
                 CardView(controller: controller).transition(.bloom)
             } else if let note = controller.note {
@@ -114,69 +114,102 @@ struct AppBadge: View {
                     Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
                     Image(systemName: "mic.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                 }
             }
-            .frame(width: 18, height: 18)
+            .frame(width: 22, height: 22)
 
             if locked {
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 6, weight: .bold))
+                    .font(.system(size: 7, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 11, height: 11)
-                    .background(Circle().fill(Color(white: 0.24)))
+                    .frame(width: 13, height: 13)
+                    .background(Circle().fill(Color(white: 0.26)))
                     .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5))
-                    .offset(x: 4, y: 3)
+                    .offset(x: 5, y: 4)
                     .transition(.pop)
             }
         }
-        .frame(width: 18, height: 18)
+        .frame(width: 22, height: 22)
     }
 }
 
-/// Six bars that follow your voice, then settle into a slow travelling
-/// wave while Utter writes.
+/// Nine bars that follow your voice at full height, then glide into a
+/// travelling blue shimmer while Utter writes.
 struct Waveform: View {
     var processing: Bool
     @State private var changedAt = Date.distantPast
+    @State private var bars = BarState()
 
-    private static let envelope: [CGFloat] = [0.5, 0.78, 1, 0.92, 0.7, 0.46]
+    static let count = 9
+    static let width: CGFloat = 3
+    static let spacing: CGFloat = 2.5
+    static let minHeight: CGFloat = 4
+    static let maxHeight: CGFloat = 24
 
     var body: some View {
         TimelineView(.animation) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            let k = CGFloat(min(1, max(0, context.date.timeIntervalSince(changedAt) / 0.32)))
+            let k = min(1, max(0, context.date.timeIntervalSince(changedAt) / 0.35))
             let eased = k * k * (3 - 2 * k)
             let blend = processing ? eased : 1 - eased
-            HStack(spacing: 2.5) {
-                ForEach(0..<6, id: \.self) { i in
+            let heights = bars.step(time: t, level: LevelMeter.shared.level, processing: blend)
+            HStack(spacing: Self.spacing) {
+                ForEach(0..<Self.count, id: \.self) { i in
                     Capsule()
-                        .fill(Color.white.opacity(1 - 0.42 * blend))
-                        .frame(width: 2.5, height: height(i, t, blend))
+                        .fill(Self.color(i, t, blend))
+                        .frame(width: Self.width, height: heights[i])
                 }
             }
-            .frame(height: 16)
+            .frame(height: Self.maxHeight)
         }
         .onChange(of: processing) { _, _ in changedAt = Date() }
     }
 
-    private func height(_ i: Int, _ t: Double, _ blend: CGFloat) -> CGFloat {
-        let level = min(1, LevelMeter.shared.level * 1.15)
-        let wobble = CGFloat(0.74 + 0.26 * sin(t * 7.1 + Double(i) * 1.83) * cos(t * 2.9 + Double(i) * 0.61))
-        let live = 3 + 13 * level * Waveform.envelope[i] * wobble
-        let wave = 3 + 5 * CGFloat(0.5 + 0.5 * sin(t * 7.5 - Double(i) * 0.85))
-        return live + (wave - live) * blend
+    /// White while listening; blue (#64D2FF) with a moving highlight while writing.
+    private static func color(_ i: Int, _ t: Double, _ blend: Double) -> Color {
+        let shimmer = 0.5 + 0.5 * sin(t * 6.5 - Double(i) * 0.7)
+        let opacity = 1 - blend * (0.45 - 0.45 * shimmer)
+        return Color(red: 1 - 0.61 * blend, green: 1 - 0.18 * blend, blue: 1).opacity(opacity)
+    }
+}
+
+/// Per-bar heights, each eased towards its target every frame so the bars
+/// move like liquid instead of jumping with every mic reading.
+final class BarState {
+    private var heights = [CGFloat](repeating: Waveform.minHeight, count: Waveform.count)
+    private var last: Double = 0
+    private static let envelope: [Double] = [0.46, 0.66, 0.84, 0.96, 1, 0.96, 0.84, 0.66, 0.46]
+    private static let phases: [Double] = [0.3, 2.1, 4.4, 1.2, 5.6, 3.3, 0.9, 4.9, 2.6]
+
+    func step(time t: Double, level: CGFloat, processing blend: Double) -> [CGFloat] {
+        let dt = last == 0 ? 1.0 / 60 : min(0.05, max(0, t - last))
+        last = t
+        // Normal speech lands near the top; quiet speech still moves clearly.
+        let loud = min(1, pow(Double(level), 0.8) * 1.4)
+        let range = Double(Waveform.maxHeight - Waveform.minHeight)
+        for i in 0..<heights.count {
+            let p = Self.phases[i]
+            let jitter = 0.62 + 0.38 * (0.5 + 0.5 * sin(t * 9.3 + p)) * (0.6 + 0.4 * sin(t * 3.7 + p * 1.7))
+            let listening = range * loud * Self.envelope[i] * jitter
+            let writing = 6 * (0.5 + 0.5 * sin(t * 6.5 - Double(i) * 0.7))
+            let target = Double(Waveform.minHeight) + listening + (writing - listening) * blend
+            let current = Double(heights[i])
+            let rate = target > current ? 30.0 : 11.0      // quick to rise, slower to fall
+            heights[i] = CGFloat(current + (target - current) * (1 - exp(-rate * dt)))
+        }
+        return heights
     }
 }
 
 struct DoneMark: View {
     var body: some View {
         Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: 21, weight: .semibold))
             .symbolRenderingMode(.palette)
             .foregroundStyle(Color.black, Palette.green)
-            .frame(width: 18, height: 18)
+            .frame(width: 24, height: 24)
     }
 }
 
@@ -186,6 +219,7 @@ struct NoteRowView: View {
     let note: Note
     let row: NoteRow
     var perform: (Note.Action) -> Void
+    @State private var appeared = false
 
     var body: some View {
         HStack(spacing: 7) {
@@ -194,7 +228,9 @@ struct NoteRowView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(note.tone.symbolColor)
+                    .symbolEffect(.bounce, value: appeared)
                     .frame(width: 16)
+                    .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { appeared = true } }
             }
             Text(note.text)
                 .font(Font(note.tone == .hint ? Island.hintFont : Island.noteFont))
@@ -205,6 +241,17 @@ struct NoteRowView: View {
             if let action = note.action {
                 PillButton(title: action.title, small: true, prominent: true) { perform(action) }
                     .padding(.leading, 3)
+            }
+            if let keycap = note.keycap {
+                Text(keycap)
+                    .font(Font(Island.keycapFont))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.14)))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                    .padding(.leading, 1)
             }
         }
         .frame(height: row.height)
@@ -241,34 +288,46 @@ struct CardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("No text field selected")
-                .font(.system(size: 12.5, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.95))
+                .frame(height: 17)
+            Text("Click into any text field to paste it there.")
+                .font(.system(size: 12))
                 .foregroundStyle(.white.opacity(0.5))
-            .frame(height: 16)
-            .padding(.bottom, 8)
+                .frame(height: 15)
+                .padding(.top, 2)
 
             ScrollView(.vertical) {
                 Text(controller.cardText)
                     .font(Font(Island.bodyFont))
                     .lineSpacing(Island.bodyLineSpacing)
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
             .scrollIndicators(.automatic)
             .frame(height: controller.cardBodyHeight)
-            .padding(.bottom, 14)
+            .padding(Island.cardTextInset)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.08))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.06), lineWidth: 1))
+            )
+            .padding(.top, 12)
 
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 PillButton(title: "Dismiss", keyHint: "esc", prominent: false) { controller.dismissCard() }
                 PillButton(title: "Copy", symbol: "doc.on.doc", prominent: true) { controller.copyCard() }
             }
-            .frame(height: 28)
+            .frame(height: 30)
+            .padding(.top, 14)
         }
         .padding(.horizontal, Island.cardPadding)
-        .padding(.top, 6)
-        .padding(.bottom, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 18)
     }
 }
 
@@ -314,8 +373,8 @@ private struct PillBody: View {
     var body: some View {
         configuration.label
             .foregroundStyle(prominent ? Color.black : Color.white)
-            .padding(.horizontal, 12)
-            .frame(height: small ? 24 : 28)
+            .padding(.horizontal, small ? 12 : 14)
+            .frame(height: small ? 24 : 30)
             .background(
                 Capsule().fill(prominent
                     ? Color.white.opacity(hovering ? 1 : 0.9)
@@ -362,7 +421,7 @@ extension AnyTransition {
     static var bloom: AnyTransition {
         .asymmetric(
             insertion: .modifier(active: Bloom(progress: 0), identity: Bloom(progress: 1))
-                .animation(Motion.reduced ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.9).delay(0.07)),
+                .animation(Motion.reduced ? .easeOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.88).delay(0.08)),
             removal: .opacity.animation(.easeOut(duration: 0.1))
         )
     }

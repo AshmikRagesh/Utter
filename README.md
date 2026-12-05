@@ -18,6 +18,18 @@ nothing you say leaves your machine.
 Utter lives in the menu bar. Closing its window keeps it running; quit from the
 menu bar icon.
 
+The Utter window has three pages:
+
+- **Home**: everything you've dictated, grouped by day, searchable (⌘F), with copy and delete (undo
+  for 5 seconds). On the right: words dictated, speaking pace, day streak and the last 7 days.
+  Until setup is done, a checklist (model, microphone, Accessibility) takes the place of the tip.
+- **Dictionary**: names, brands and jargon Utter should spell right.
+- **Settings**: language, shortcuts, permissions, the speech model, clearing history.
+
+⌘1, ⌘2 and ⌘3 switch pages. Dictations and settings are saved in
+`~/Library/Application Support/app.utter.desktop/` (`history.json`, `settings.json`) and never
+leave the Mac.
+
 ## How it works
 
 ```
@@ -35,7 +47,10 @@ B key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the GPU
   the island's exact size per state, `IslandView.swift` the SwiftUI island, `IslandPanel.swift` the
   window over the notch, `System.swift` focus detection, smart spacing, paste and sounds,
   `Bridge.swift` the C functions Rust calls.
-- **Settings window (`src/`)**: React. Model download, permissions, language, vocabulary, history.
+- **Window (`src/`)**: React. `App.tsx` the sidebar, status and page switching, `Home.tsx`,
+  `Dictionary.tsx`, `Settings.tsx` the pages, `model.ts` types, wording helpers and stats,
+  `api.ts` the bridge to Rust, `mock.ts` sample data for designing in a browser.
+- **Saving (`src-tauri/src/store.rs`)**: history and settings as JSON, written atomically.
 
 The model downloads once into `~/Library/Application Support/app.utter.desktop/models/`.
 
@@ -57,6 +72,19 @@ Other checks:
 ```bash
 cd src-tauri && cargo test --release --lib     # cleanup rule tests
 tail -f ~/Library/Logs/Utter/utter.log         # what happened, with timings (never what was said)
+```
+
+Design the window in a browser with sample data (no Rust needed): `npx vite`, then open
+http://localhost:1420. Add `?setup` for the setup checklist, `?empty` for a new user, `?live` for a
+fake dictation every 9 seconds.
+
+Design the island without talking: show one state for 20 seconds with fake mic levels, and no mic,
+keyboard or paste side effects.
+
+```bash
+defaults write app.utter.desktop utter.preview card   # listening | writing | done | card | note | copied
+open /Applications/Utter.app
+defaults delete app.utter.desktop utter.preview         # back to normal
 ```
 
 Headless check of the speech pipeline (no mic or hotkey):
@@ -97,7 +125,7 @@ cd src-tauri && cargo run --release --example transcribe -- \
 - Check the island on screen and tune motion and sizes by eye.
 - Verify that pasting into Electron and Chrome apps (Slack, VS Code, Claude) goes straight in, rather
   than showing the card.
-- Keep settings (language, vocabulary) and history after quitting.
+- An app icon (it's still the Tauri default).
 - Menu-bar-only app (no Dock icon), launch at login, a sounds on/off setting.
 - First dictation after launch: the mic takes about 0.4 s to open the first time, so the first word can
   be clipped.

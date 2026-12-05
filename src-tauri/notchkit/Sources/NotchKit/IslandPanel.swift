@@ -50,11 +50,11 @@ final class IslandPanel: NSPanel {
         }
         if controller.metrics != metrics { controller.metrics = metrics }
         let frame = screen.frame
-        setFrame(
-            NSRect(x: frame.midX - IslandPanel.size.width / 2, y: frame.maxY - IslandPanel.size.height,
-                   width: IslandPanel.size.width, height: IslandPanel.size.height),
-            display: true
-        )
+        let target = NSRect(x: frame.midX - IslandPanel.size.width / 2, y: frame.maxY - IslandPanel.size.height,
+                            width: IslandPanel.size.width, height: IslandPanel.size.height)
+        // Moving the window forces a redraw; skip it when nothing changed so
+        // the opening animation never starts with a hitch.
+        if self.frame != target { setFrame(target, display: true) }
     }
 
     // Clicks only matter while the card is open, and only on the island
@@ -69,11 +69,9 @@ final class IslandPanel: NSPanel {
 
         let update: (NSEvent) -> Void = { [weak self] event in
             guard let self else { return }
+            // Clicking elsewhere doesn't close the card: clicking into a text
+            // field is how you paste it there.
             let inside = self.islandContains(NSEvent.mouseLocation)
-            if event.type == .leftMouseDown && !inside && self.ignoresMouseEvents {
-                self.controller.dismissCard()
-                return
-            }
             self.ignoresMouseEvents = !inside
             self.controller.setHovering(inside)
         }

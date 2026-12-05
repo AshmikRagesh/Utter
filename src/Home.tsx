@@ -1,0 +1,477 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { call } from "./api";
+import {
+  computeStats,
+  compact,
+  dayKey,
+  dayLabel,
+  duration,
+  MODEL_MB,
+  timeLabel,
+  TYPING_WPM,
+  type Entry,
+  type Stats,
+  type Status,
+} from "./model";
+import {
+  CheckIcon,
+  ChipIcon,
+  CloseIcon,
+  CopyIcon,
+  FlameIcon,
+  GaugeIcon,
+  KeyboardIcon,
+  LockIcon,
+  MicIcon,
+  SearchIcon,
+  TextIcon,
+  TrashIcon,
+} from "./icons";
+
+type Props = {
+  status: Status;
+  history: Entry[];
+  download: number | null;
+  onDownload: () => void;
+  onRemove: (entry: Entry) => void;
+};
+
+const TIP_KEY = "utter.tip.dismissed";
+
+export function Home({ status, history, download, onDownload, onRemove }: Props) {
+  const stats = useMemo(() => computeStats(history), [history]);
+  const [tipOpen, setTipOpen] = useState(() => localStorage.getItem(TIP_KEY) !== "1");
+  const setupNeeded = !status.model_downloaded || !status.accessibility || status.microphone !== "allowed";
+  const name = status.user_name;
+  const greeting =
+    history.length === 0 && setupNeeded
+      ? `Welcome to Utter${name ? `, ${name}` : ""}`
+      : `Welcome back${name ? `, ${name}` : ""}`;
+
+  const closeTip = () => {
+    localStorage.setItem(TIP_KEY, "1");
+    setTipOpen(false);
+  };
+
+  return (
+    <>
+      <header className="page-head">
+        <h1>{greeting}</h1>
+      </header>
+      <div className="home-grid">
+        <div className="home-main">
+          {setupNeeded ? (
+            <Setup status={status} download={download} onDownload={onDownload} />
+          ) : (
+            <Collapse open={tipOpen}>
+              <Tip onClose={closeTip} />
+            </Collapse>
+          )}
+          <Dictations history={history} onRemove={onRemove} />
+        </div>
+        <aside className="home-side" aria-label="Your stats">
+          <StatsCard stats={stats} />
+          <WeekChart week={stats.week} />
+          <div className="card privacy">
+            <span className="privacy-icon">
+              <LockIcon size={15} />
+            </span>
+            <div>
+              <h3>Private by design</h3>
+              <p>Speech becomes text on this Mac. Nothing you say is sent anywhere.</p>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/** Animates its child's height away when closed. */
+function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
+  const [gone, setGone] = useState(!open);
+  useEffect(() => {
+    if (open) setGone(false);
+  }, [open]);
+  if (gone) return null;
+  return (
+    <div className={`collapse${open ? "" : " closed"}`} onTransitionEnd={() => !open && setGone(true)}>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+function Tip({ onClose }: { onClose: () => void }) {
+  return (
+    <section className="tip">
+      <div className="tip-visual" aria-hidden>
+        <span className="tip-key">B</span>
+        <span className="tip-wave">
+          {Array.from({ length: 7 }, (_, i) => (
+            <span key={i} style={{ animationDelay: `${i * 70}ms` }} />
+          ))}
+        </span>
+      </div>
+      <div className="tip-text">
+        <h2>Hold B to talk anywhere</h2>
+        <p>Speak, let go, and your words appear wherever your cursor is.</p>
+        <ul className="tip-keys">
+          <li>
+            <kbd>B</kbd>
+            <kbd>B</kbd>
+            <span>Double-tap for hands-free</span>
+          </li>
+          <li>
+            <kbd>esc</kbd>
+            <span>Cancel</span>
+          </li>
+        </ul>
+      </div>
+      <button className="icon-btn tip-close" aria-label="Hide this tip" onClick={onClose}>
+        <CloseIcon size={15} />
+      </button>
+    </section>
+  );
+}
+
+function Setup({ status, download, onDownload }: { status: Status; download: number | null; onDownload: () => void }) {
+  const mic = status.microphone;
+  const steps = [
+    {
+      key: "model",
+      done: status.model_downloaded,
+      Icon: ChipIcon,
+      title: "Download the speech model",
+      body: `Turns your voice into text right on this Mac. A one-time ${MODEL_MB} MB download.`,
+      action:
+        download !== null ? (
+          <div className="progress" role="progressbar" aria-valuenow={Math.round(download * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <div className="progress-track">
+              <span style={{ width: `${download * 100}%` }} />
+            </div>
+            <span className="progress-pct">{Math.round(download * 100)}%</span>
+          </div>
+        ) : (
+          <button className="btn primary" onClick={onDownload}>
+            Download
+          </button>
+        ),
+    },
+    {
+      key: "mic",
+      done: mic === "allowed",
+      Icon: MicIcon,
+      title: "Allow the microphone",
+      body:
+        mic === "denied"
+          ? "Microphone access is off. In System Settings, switch on Utter, then come back."
+          : "So Utter can hear you. It only listens while you hold B.",
+      action: (
+        <button className={`btn${mic === "denied" ? "" : " primary"}`} onClick={() => call("allow_microphone")}>
+          {mic === "denied" ? "Open Settings" : "Allow"}
+        </button>
+      ),
+    },
+    {
+      key: "ax",
+      done: status.accessibility,
+      Icon: KeyboardIcon,
+      title: "Turn on Accessibility",
+      body: "So the B key works in every app and Utter can paste for you. Switch on Utter in the list; if it isn't there, click + and choose it from Applications.",
+      action: (
+        <button className="btn" onClick={() => call("open_accessibility_settings")}>
+          Open Settings
+        </button>
+      ),
+    },
+  ];
+  const done = steps.filter((s) => s.done).length;
+  const current = steps.findIndex((s) => !s.done);
+
+  return (
+    <section className="setup" aria-label="Setup">
+      <div className="setup-head">
+        <div>
+          <h2>Finish setting up</h2>
+          <p>Three quick steps, then hold B in any app to talk.</p>
+        </div>
+        <span className="pill">{done} of 3 done</span>
+      </div>
+      <div className="setup-meter" aria-hidden>
+        <span style={{ width: `${(done / 3) * 100}%` }} />
+      </div>
+      <ol className="steps">
+        {steps.map((s, i) => (
+          <li key={s.key} className={`step${s.done ? " done" : ""}${i === current ? " current" : ""}`}>
+            <span className="step-mark">{s.done ? <CheckIcon size={14} strokeWidth={2.5} /> : <s.Icon size={15} />}</span>
+            <div className="step-text">
+              <h3>{s.title}</h3>
+              {!s.done && <p>{s.body}</p>}
+            </div>
+            <div className="step-action">{s.done ? <span className="done-label">Done</span> : s.action}</div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** How many dictations to draw at first; more appear on request. */
+const PAGE_SIZE = 150;
+
+function Dictations({ history, onRemove }: { history: Entry[]; onRemove: (e: Entry) => void }) {
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const search = useRef<HTMLInputElement>(null);
+  const openedAt = useRef(Date.now());
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === "f") {
+        e.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(() => (q ? history.filter((e) => e.text.toLowerCase().includes(q)) : history), [history, q]);
+  const groups = useMemo(() => {
+    const out: { key: string; label: string; entries: Entry[] }[] = [];
+    for (const entry of matches.slice(0, limit)) {
+      const key = dayKey(entry.at_ms);
+      if (out.length && out[out.length - 1].key === key) out[out.length - 1].entries.push(entry);
+      else out.push({ key, label: dayLabel(entry.at_ms), entries: [entry] });
+    }
+    return out;
+  }, [matches, limit]);
+
+  return (
+    <section className="dictations" aria-label="Dictations">
+      <div className="list-head">
+        <h2>Dictations</h2>
+        {history.length > 0 && <span className="count">{history.length.toLocaleString()}</span>}
+        <label className="search">
+          <SearchIcon size={14} />
+          <input
+            ref={search}
+            type="search"
+            placeholder="Search"
+            value={query}
+            spellCheck={false}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setLimit(PAGE_SIZE);
+            }}
+            onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            aria-label="Search dictations"
+          />
+          {!query && <kbd className="search-hint">⌘F</kbd>}
+        </label>
+      </div>
+
+      {history.length === 0 ? (
+        <div className="empty">
+          <div className="empty-art" aria-hidden>
+            <span className="tip-key">B</span>
+          </div>
+          <h3>No dictations yet</h3>
+          <p>Hold B in any app and start talking. Everything you say shows up here, and stays on this Mac.</p>
+        </div>
+      ) : matches.length === 0 ? (
+        <div className="empty small">
+          <h3>Nothing matches “{query.trim()}”</h3>
+          <p>Try fewer or different words.</p>
+        </div>
+      ) : (
+        <>
+          {groups.map((g) => (
+            <div className="day" key={g.key}>
+              <h3 className="day-label">{g.label}</h3>
+              <ul className="day-list">
+                {g.entries.map((entry) => (
+                  <Row
+                    key={entry.at_ms}
+                    entry={entry}
+                    query={q}
+                    fresh={entry.at_ms > openedAt.current}
+                    onRemove={onRemove}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))}
+          {matches.length > limit && (
+            <button className="btn more" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
+              Show older dictations
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function Row({ entry, query, fresh, onRemove }: { entry: Entry; query: string; fresh: boolean; onRemove: (e: Entry) => void }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(entry.text);
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <li className={`row${fresh ? " fresh" : ""}`}>
+      <time
+        dateTime={new Date(entry.at_ms).toISOString()}
+        title={`${entry.audio_seconds.toFixed(1)} s spoken, written in ${(entry.took_ms / 1000).toFixed(1)} s`}
+      >
+        {timeLabel(entry.at_ms)}
+      </time>
+      <p className="row-text">{highlight(entry.text, query)}</p>
+      <div className="row-actions">
+        <button className={`icon-btn${copied ? " ok" : ""}`} aria-label={copied ? "Copied" : "Copy"} data-tip={copied ? "Copied" : "Copy"} onClick={copy}>
+          {copied ? <CheckIcon size={15} strokeWidth={2.25} /> : <CopyIcon size={15} />}
+        </button>
+        <button className="icon-btn danger" aria-label="Delete" data-tip="Delete" onClick={() => onRemove(entry)}>
+          <TrashIcon size={15} />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function highlight(text: string, q: string): ReactNode {
+  if (!q) return text;
+  const lower = text.toLowerCase();
+  const parts: ReactNode[] = [];
+  let i = 0;
+  for (let j = lower.indexOf(q); j >= 0; j = lower.indexOf(q, i)) {
+    if (j > i) parts.push(text.slice(i, j));
+    parts.push(<mark key={j}>{text.slice(j, j + q.length)}</mark>);
+    i = j + q.length;
+  }
+  parts.push(text.slice(i));
+  return parts;
+}
+
+function StatsCard({ stats }: { stats: Stats }) {
+  const pace = stats.wpm / TYPING_WPM;
+  const streakCaption =
+    stats.streak === 0
+      ? "Talk today to start one"
+      : !stats.talkedToday
+        ? "Talk today to keep it going"
+        : stats.bestStreak > stats.streak
+          ? `Your best is ${stats.bestStreak} days`
+          : "Your best yet";
+
+  return (
+    <section className="card stats">
+      <Stat
+        Icon={TextIcon}
+        label="Words dictated"
+        value={compact(stats.words)}
+        caption={
+          stats.words === 0
+            ? "Your words will add up here"
+            : stats.savedMinutes >= 1
+              ? `About ${duration(stats.savedMinutes)} of typing saved`
+              : `${stats.wordsToday.toLocaleString()} today`
+        }
+      />
+      <Stat
+        Icon={GaugeIcon}
+        label="Speaking pace"
+        value={stats.wpm ? String(stats.wpm) : "–"}
+        unit={stats.wpm ? "wpm" : undefined}
+        caption={pace >= 1.2 ? `${pace.toFixed(1)}× faster than typing` : "Words per minute"}
+      />
+      <Stat
+        Icon={FlameIcon}
+        label="Day streak"
+        value={String(stats.streak)}
+        unit={stats.streak === 1 ? "day" : "days"}
+        caption={streakCaption}
+        hot={stats.talkedToday && stats.streak > 0}
+      />
+    </section>
+  );
+}
+
+function Stat(props: { Icon: typeof TextIcon; label: string; value: string; unit?: string; caption: string; hot?: boolean }) {
+  const { Icon, label, value, unit, caption, hot } = props;
+  return (
+    <div className={`stat${hot ? " hot" : ""}`}>
+      <div className="stat-label">
+        <Icon size={14} />
+        <span>{label}</span>
+      </div>
+      <div className="stat-value">
+        {value}
+        {unit && <small>{unit}</small>}
+      </div>
+      <div className="stat-caption">{caption}</div>
+    </div>
+  );
+}
+
+const BAR_AREA = 56;
+
+function WeekChart({ week }: { week: Stats["week"] }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const max = Math.max(1, ...week.map((d) => d.words));
+  const total = week.reduce((sum, d) => sum + d.words, 0);
+  const longDay = (ms: number) => new Date(ms).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+
+  return (
+    <section className="card week">
+      <div className="week-head">
+        <h3>Last 7 days</h3>
+        <span>{total.toLocaleString()} words</span>
+      </div>
+      <div className="week-plot" onMouseLeave={() => setHover(null)}>
+        {week.map((d, i) => {
+          const h = d.words ? Math.max(4, Math.round((d.words / max) * BAR_AREA)) : 0;
+          return (
+            <div
+              key={d.day}
+              className={`week-col${i === 6 ? " today" : ""}${hover === i ? " hover" : ""}`}
+              onMouseEnter={() => setHover(i)}
+              aria-hidden
+            >
+              <div className="week-slot">
+                <div className="week-bar" style={{ height: h }} />
+              </div>
+              <span className="week-day">{new Date(d.day).toLocaleDateString([], { weekday: "narrow" })}</span>
+              {hover === i && (
+                <div className="week-tip">
+                  <strong>{d.words.toLocaleString()} words</strong>
+                  <span>{i === 6 ? "Today" : longDay(d.day)}</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <table className="sr-only">
+        <caption>Words dictated per day, last 7 days</caption>
+        <tbody>
+          {week.map((d) => (
+            <tr key={d.day}>
+              <th scope="row">{longDay(d.day)}</th>
+              <td>{d.words}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
