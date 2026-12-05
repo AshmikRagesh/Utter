@@ -51,33 +51,55 @@ enum Rec {
     Running(audio::Recording),
 }
 
-/// The key that starts dictation. Ids match `Hotkey` in KeyTap.swift.
-#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+/// A shortcut, as KeyTap.swift reads and records it: a keycode, generic
+/// modifier flags (0 for a modifier key on its own) and how it's written.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Shortcut {
+    code: i64,
+    mods: u64,
+    label: String,
+}
+
+impl Shortcut {
+    fn new(code: i64, label: &str) -> Self {
+        Self { code, mods: 0, label: label.into() }
+    }
+}
+
+/// What each action is bound to.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Shortcuts {
+    /// Hold to talk.
+    talk: Shortcut,
+    /// Start or finish hands-free; None means double-tap the talk key.
+    hands_free: Option<Shortcut>,
+    /// Stop without pasting while the island is up.
+    cancel: Shortcut,
+}
+
+impl Default for Shortcuts {
+    fn default() -> Self {
+        Self { talk: Shortcut::new(63, "fn"), hands_free: None, cancel: Shortcut::new(53, "Esc") }
+    }
+}
+
+/// The talk key as settings.json stored it before shortcuts could be recorded.
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Hotkey {
-    #[default]
+enum LegacyHotkey {
     Fn,
     RightOption,
     RightCommand,
     B,
 }
 
-impl Hotkey {
-    fn id(self) -> &'static str {
+impl LegacyHotkey {
+    fn shortcut(self) -> Shortcut {
         match self {
-            Hotkey::Fn => "fn",
-            Hotkey::RightOption => "right_option",
-            Hotkey::RightCommand => "right_command",
-            Hotkey::B => "b",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Hotkey::Fn => "fn",
-            Hotkey::RightOption => "right ⌥",
-            Hotkey::RightCommand => "right ⌘",
-            Hotkey::B => "B",
+            LegacyHotkey::Fn => Shortcut::new(63, "fn"),
+            LegacyHotkey::RightOption => Shortcut::new(61, "right ⌥"),
+            LegacyHotkey::RightCommand => Shortcut::new(54, "right ⌘"),
+            LegacyHotkey::B => Shortcut::new(11, "B"),
         }
     }
 }
@@ -87,12 +109,27 @@ impl Hotkey {
 struct Settings {
     language: String,
     vocabulary: String,
-    hotkey: Hotkey,
+    shortcuts: Option<Shortcuts>,
+    #[serde(skip_serializing)]
+    hotkey: Option<LegacyHotkey>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: "en".into(), vocabulary: String::new(), hotkey: Hotkey::Fn }
+        Self { language: "en".into(), vocabulary: String::new(), shortcuts: None, hotkey: None }
+    }
+}
+
+impl Settings {
+    fn shortcuts(&self) -> Shortcuts {
+        if let Some(s) = &self.shortcuts {
+            return s.clone();
+        }
+        let mut s = Shortcuts::default();
+        if let Some(old) = self.hotkey {
+            s.talk = old.shortcut();
+        }
+        s
     }
 }
 
@@ -102,7 +139,7 @@ struct AppState {
     history: Mutex<Vec<Entry>>,
     language: Mutex<String>,
     vocabulary: Mutex<String>,
-    hotkey: Mutex<Hotkey>,
+    shortcuts: Mutex<Shortcuts>,
     model_loading: Mutex<bool>,
     model_name: Mutex<String>,
     user_name: String,
@@ -121,7 +158,7 @@ struct Status {
     accessibility: bool,
     microphone: notch::MicAccess,
     user_name: String,
-    hotkey: Hotkey,
+    shortcuts: Shortcuts,
     /// What macOS does on its own when fn is pressed (see `notch::fn_usage`).
     fn_usage: i32,
 }
@@ -323,7 +360,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
         user_name: state.user_name.clone(),
-        hotkey: *state.hotkey.lock().unwrap(),
+        shortcuts: state.shortcuts.lock().unwrap().clone(),
         fn_usage: notch::fn_usage(),
     }
 }
@@ -348,29 +385,42 @@ fn set_vocabulary(app: AppHandle, state: State<AppState>, vocabulary: String) {
 }
 
 #[tauri::command]
-fn set_hotkey(app: AppHandle, state: State<AppState>, hotkey: Hotkey) {
-    *state.hotkey.lock().unwrap() = hotkey;
-    use_hotkey(&app, hotkey);
+fn set_shortcuts(app: AppHandle, state: State<AppState>, shortcuts: Shortcuts) {
+    use_shortcuts(&app, &shortcuts);
+    *state.shortcuts.lock().unwrap() = shortcuts;
     save_settings(&app, &state);
 }
 
-/// Tells the key listener and the menu bar icon which key to use.
-fn use_hotkey(app: &AppHandle, hotkey: Hotkey) {
-    notch::set_hotkey(hotkey.id());
+/// Waits for the user to press a new shortcut. None if they stopped.
+#[tauri::command]
+async fn record_shortcut() -> Option<serde_json::Value> {
+    let json = tauri::async_runtime::spawn_blocking(notch::record_shortcut).await.ok().flatten()?;
+    serde_json::from_str(&json).ok()
+}
+
+#[tauri::command]
+fn stop_recording() {
+    notch::stop_recording();
+}
+
+/// Tells the key listener and the menu bar icon which keys to use.
+fn use_shortcuts(app: &AppHandle, shortcuts: &Shortcuts) {
+    notch::set_shortcuts(&serde_json::to_string(shortcuts).unwrap_or_default());
     if let Some(tray) = app.tray_by_id("utter") {
-        let _ = tray.set_tooltip(Some(tray_tooltip(hotkey)));
+        let _ = tray.set_tooltip(Some(tray_tooltip(shortcuts)));
     }
 }
 
-fn tray_tooltip(hotkey: Hotkey) -> String {
-    format!("Utter: hold {} to talk", hotkey.label())
+fn tray_tooltip(shortcuts: &Shortcuts) -> String {
+    format!("Utter: hold {} to talk", shortcuts.talk.label)
 }
 
 fn save_settings(app: &AppHandle, state: &AppState) {
     let settings = Settings {
         language: state.language.lock().unwrap().clone(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
-        hotkey: *state.hotkey.lock().unwrap(),
+        shortcuts: Some(state.shortcuts.lock().unwrap().clone()),
+        hotkey: None,
     };
     store::save(app, store::SETTINGS, &settings);
 }
@@ -437,7 +487,7 @@ fn show_main_window(app: &AppHandle) {
 }
 
 /// Menu bar icon: the way back to Utter once its window is closed.
-fn build_tray(app: &tauri::App, hotkey: Hotkey) -> tauri::Result<()> {
+fn build_tray(app: &tauri::App, shortcuts: &Shortcuts) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::TrayIconBuilder;
 
@@ -446,7 +496,7 @@ fn build_tray(app: &tauri::App, hotkey: Hotkey) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit Utter", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
     let mut tray = TrayIconBuilder::with_id("utter")
-        .tooltip(tray_tooltip(hotkey))
+        .tooltip(tray_tooltip(shortcuts))
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -484,7 +534,7 @@ pub fn run() {
             history: Mutex::new(Vec::new()),
             language: Mutex::new("en".into()),
             vocabulary: Mutex::new(String::new()),
-            hotkey: Mutex::new(Hotkey::Fn),
+            shortcuts: Mutex::new(Shortcuts::default()),
             model_loading: Mutex::new(false),
             model_name: Mutex::new(String::new()),
             user_name: first_name(),
@@ -499,17 +549,17 @@ pub fn run() {
                     *state.history.lock().unwrap() = history;
                 }
                 if let Some(settings) = store::load::<Settings>(app.handle(), store::SETTINGS) {
+                    *state.shortcuts.lock().unwrap() = settings.shortcuts();
                     *state.language.lock().unwrap() = settings.language;
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
-                    *state.hotkey.lock().unwrap() = settings.hotkey;
                 }
             }
-            let hotkey = *app.state::<AppState>().hotkey.lock().unwrap();
+            let shortcuts = app.state::<AppState>().shortcuts.lock().unwrap().clone();
             #[cfg(target_os = "macos")]
             notch::setup(on_start, on_stop, HOLD_MS);
-            notch::set_hotkey(hotkey.id());
+            notch::set_shortcuts(&serde_json::to_string(&shortcuts).unwrap_or_default());
             load_model_in_background(app.handle());
-            build_tray(app, hotkey)?;
+            build_tray(app, &shortcuts)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -517,7 +567,9 @@ pub fn run() {
             download_model,
             set_language,
             set_vocabulary,
-            set_hotkey,
+            set_shortcuts,
+            record_shortcut,
+            stop_recording,
             delete_entry,
             clear_history,
             open_accessibility_settings,

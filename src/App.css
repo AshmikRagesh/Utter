@@ -1593,48 +1593,103 @@ kbd {
   gap: 4px;
 }
 
-/* Talk key picker. */
-.segmented {
+/* A shortcut you can click to record a new one. */
+.shortcut-field {
   display: inline-flex;
-  padding: 3px;
-  gap: 2px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid var(--line);
+  align-items: center;
+  gap: 10px;
 }
 
-.segmented button {
-  border: 0;
-  background: none;
-  height: 26px;
-  min-width: 40px;
-  padding: 0 11px;
-  border-radius: 7px;
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  color: var(--ink-3);
+.shortcut {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 96px;
+  height: 32px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
   transition:
-    color 0.15s,
+    border-color 0.15s,
     background 0.15s,
     box-shadow 0.15s;
 }
 
-.segmented button:hover {
+.shortcut:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.36);
+}
+
+.shortcut:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.shortcut:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Double-tap (no key of its own) reads as a suggestion, not a binding. */
+.shortcut.placeholder kbd {
   color: var(--ink-2);
 }
 
-.segmented button.on {
-  color: var(--ink);
-  background: linear-gradient(180deg, #34373d, #2a2c31);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 1px 3px rgba(0, 0, 0, 0.4);
+.shortcut.recording {
+  border-color: var(--accent);
+  background: rgba(100, 210, 255, 0.08);
+  box-shadow: 0 0 0 3px rgba(100, 210, 255, 0.14);
 }
 
-.segmented button:focus-visible {
+.shortcut-wait {
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  animation: breathe 1.4s ease-in-out infinite;
+}
+
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-3);
+  animation: fade-in 0.15s;
+}
+
+.link-btn:hover {
+  color: var(--ink);
+}
+
+.link-btn:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.srow-problem {
+  padding: 0 16px 14px 62px;
+  margin-top: -4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #ffd29a;
+  animation: fade-in 0.15s;
+}
+
+.srow-foot {
+  padding: 12px 16px 13px 62px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-4);
+}
+
+.srow-problem + .srow {
+  border-top: 1px solid var(--line);
 }
 
 /* fn also does something in macOS: say what, and where to change it. */

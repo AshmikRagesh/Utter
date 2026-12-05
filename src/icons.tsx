@@ -25,6 +25,17 @@ function icon(children: ReactNode) {
   };
 }
 
+/** Hands-free: keeps going on its own. */
+export const HandsFreeIcon = icon(<path d="M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-8-12-8a4 4 0 1 0 0 8" />);
+
+export const CancelIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="m15 9-6 6" />
+    <path d="m9 9 6 6" />
+  </>,
+);
+
 export const HomeIcon = icon(
   <>
     <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />

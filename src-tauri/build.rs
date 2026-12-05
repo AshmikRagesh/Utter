@@ -54,7 +54,7 @@ fn build_notchkit() {
     println!("cargo:rustc-link-lib=static=NotchKit");
     println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
     println!("cargo:rustc-link-search=native={}", toolchain_lib.display());
-    for framework in ["AppKit", "SwiftUI", "AVFoundation", "ApplicationServices", "CoreGraphics", "Combine"] {
+    for framework in ["AppKit", "SwiftUI", "AVFoundation", "ApplicationServices", "CoreGraphics", "Combine", "Carbon"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");

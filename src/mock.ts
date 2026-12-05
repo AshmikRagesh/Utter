@@ -1,6 +1,6 @@
 // Sample data for previewing the window in a browser. Never used inside the app.
 // Add ?setup to the URL to see the setup checklist, ?empty for a new user.
-import type { Entry, Status } from "./model";
+import { DEFAULT_SHORTCUTS, type Entry, type Status } from "./model";
 
 const params = new URLSearchParams(location.search);
 const minute = 60_000;
@@ -45,9 +45,11 @@ let status: Status = {
   accessibility: !params.has("setup"),
   microphone: params.has("setup") ? "not_asked" : "allowed",
   user_name: "Alex",
-  hotkey: "fn",
+  shortcuts: DEFAULT_SHORTCUTS,
   fn_usage: params.has("setup") || params.has("fn") ? -1 : 0,
 };
+
+let stopRecording: ((v: null) => void) | undefined;
 
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 
@@ -77,8 +79,25 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
     case "clear_history":
       status = { ...status, history: [] };
       return;
-    case "set_hotkey":
-      status = { ...status, hotkey: args?.hotkey as Status["hotkey"] };
+    case "set_shortcuts":
+      status = { ...status, shortcuts: args?.shortcuts as Status["shortcuts"] };
+      return;
+    case "record_shortcut":
+      // Pretend the user pressed ⌃⌥Space after a moment; stop_recording ends it early.
+      return new Promise((resolve) => {
+        stopRecording?.(null);
+        const timer = setTimeout(() => {
+          stopRecording = undefined;
+          resolve({ code: 49, mods: 0xc0000, label: "⌃⌥Space", typing: false, modifier: false });
+        }, 1800);
+        stopRecording = (v) => {
+          clearTimeout(timer);
+          stopRecording = undefined;
+          resolve(v);
+        };
+      });
+    case "stop_recording":
+      stopRecording?.(null);
       return;
     case "open_keyboard_settings":
       status = { ...status, fn_usage: 0 };

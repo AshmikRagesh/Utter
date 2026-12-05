@@ -393,7 +393,7 @@ struct CardView: View {
 
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                PillButton(title: "Dismiss", keyHint: "esc", prominent: false) { controller.dismissCard() }
+                PillButton(title: "Dismiss", keyHint: KeyTap.shared.cancelKey == .esc ? "esc" : KeyTap.shared.cancelKey.label, prominent: false) { controller.dismissCard() }
                 PillButton(title: "Copy", symbol: "doc.on.doc", prominent: true) { controller.copyCard() }
             }
             .frame(height: 30)

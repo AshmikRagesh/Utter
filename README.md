@@ -15,10 +15,13 @@ nothing you say leaves your machine.
 | **Esc** while talking | Cancels, nothing is pasted |
 | No text field selected | A card shows what you said, with **Copy** and **Dismiss** |
 
-The talk key is **fn** unless you pick another in Settings: right ⌥, right ⌘ or B. Modifier keys
-are never swallowed, so their shortcuts keep working. With B, a "b" pressed while typing (another
-key in the last 0.6 s) is just a "b". macOS gives fn its own job ("Press 🌐 key to" in Keyboard
-settings); until that is set to "Do Nothing", the setup checklist and Settings say so and link there.
+Every shortcut can be changed in Settings → Shortcuts: click one, then press the new key. Talk can
+be a modifier on its own (fn, right ⌥, left ⌃…), a single key (B, F5) or a combination (⌃⌥Space).
+Hands-free can get its own key (press to start, press again to finish) instead of the double-tap, and
+Cancel can be any key or combination. Modifier keys are never swallowed, so their shortcuts keep
+working. A talk key that types (B) is held back: pressed while typing (another key in the last
+0.6 s) it's just a letter. macOS gives fn its own job ("Press 🌐 key to" in Keyboard settings); while
+fn is a shortcut and that isn't "Do Nothing", the setup checklist and Settings say so and link there.
 
 Utter lives in the menu bar. Closing its window keeps it running; quit from the
 menu bar icon.
@@ -30,7 +33,7 @@ The Utter window has three pages:
   Until setup is done, a checklist (model, microphone, Accessibility, freeing up fn) takes the place
   of the tip.
 - **Dictionary**: names, brands and jargon Utter should spell right.
-- **Settings**: language, the talk key, permissions, the speech model, clearing history.
+- **Settings**: language, shortcuts, permissions, the speech model, clearing history.
 
 ⌘1, ⌘2 and ⌘3 switch pages. Dictations and settings are saved in
 `~/Library/Application Support/app.utter.desktop/` (`history.json`, `settings.json`) and never
@@ -49,7 +52,8 @@ talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the 
   `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations, `model.rs` downloads the model,
   `notch.rs` is the bridge to Swift, `log.rs` the diagnostic log.
 - **Swift (`src-tauri/notchkit/`)**: compiled by `build.rs` with `swiftc` into a static library.
-  `KeyTap.swift` hold / double-tap logic, `Controller.swift` state machine, all user-facing wording and
+  `KeyTap.swift` hold / double-tap / hands-free / cancel keys and recording new shortcuts,
+  `Shortcut.swift` the shortcut type and key names, `Controller.swift` state machine, all user-facing wording and
   the island's exact size per state, `IslandView.swift` the SwiftUI island, `IslandPanel.swift` the
   window over the notch, `System.swift` focus detection, smart spacing, paste and sounds,
   `Bridge.swift` the C functions Rust calls.

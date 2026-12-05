@@ -41,7 +41,9 @@ mod ffi {
         pub fn notch_accessibility_granted() -> bool;
         pub fn notch_microphone_status() -> i32;
         pub fn notch_request_microphone();
-        pub fn notch_set_hotkey(name: *const c_char);
+        pub fn notch_set_shortcuts(json: *const c_char);
+        pub fn notch_record_shortcut(done: extern "C" fn(*const c_char));
+        pub fn notch_stop_recording();
         pub fn notch_fn_usage() -> i32;
     }
 }
@@ -122,14 +124,47 @@ pub fn request_microphone() {
     }
 }
 
-/// Which key starts dictation; `name` is a `Hotkey` id like "fn".
-pub fn set_hotkey(name: &str) {
-    let c = c_string(name);
+/// The shortcuts as JSON (see `Shortcuts` in lib.rs).
+pub fn set_shortcuts(json: &str) {
+    let c = c_string(json);
     #[cfg(target_os = "macos")]
     unsafe {
-        ffi::notch_set_hotkey(c.as_ptr())
+        ffi::notch_set_shortcuts(c.as_ptr())
     }
     let _ = c;
+}
+
+/// Where the shortcut being recorded goes. Only one recording at a time.
+static RECORDING: std::sync::Mutex<Option<std::sync::mpsc::Sender<Option<String>>>> = std::sync::Mutex::new(None);
+
+extern "C" fn recorded(json: *const c_char) {
+    let value = (!json.is_null()).then(|| unsafe { CStr::from_ptr(json) }.to_string_lossy().into_owned());
+    if let Some(tx) = RECORDING.lock().unwrap().take() {
+        let _ = tx.send(value);
+    }
+}
+
+/// Blocks until the user presses a shortcut (its JSON) or recording stops (None).
+pub fn record_shortcut() -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    // A recording already waiting gets nothing; this one replaces it.
+    if let Some(old) = RECORDING.lock().unwrap().replace(tx) {
+        let _ = old.send(None);
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::notch_record_shortcut(recorded)
+    }
+    #[cfg(not(target_os = "macos"))]
+    recorded(std::ptr::null());
+    rx.recv().ok().flatten()
+}
+
+pub fn stop_recording() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::notch_stop_recording()
+    }
 }
 
 /// What macOS itself does when fn (🌐) is pressed alone: 0 nothing,

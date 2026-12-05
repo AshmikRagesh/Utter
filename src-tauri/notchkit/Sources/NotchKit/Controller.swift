@@ -41,10 +41,16 @@ struct Note: Equatable {
 
 extension Note {
     static var handsFreeHint: Note {
-        Note(text: "Double-tap \(KeyTap.shared.hotkey.label) to talk hands-free", tone: .hint)
+        let keys = KeyTap.shared
+        guard let key = keys.handsFreeKey else {
+            return Note(text: "Double-tap \(keys.talk.label) to talk hands-free", tone: .hint)
+        }
+        return Note(text: "\(key.kind == .modifier ? "Tap" : "Press") \(key.label) to talk hands-free", tone: .hint)
     }
     static var handsFreeOn: Note {
-        Note(text: "Hands-free on. Tap \(KeyTap.shared.hotkey.label) when you're done.", symbol: "lock.fill", tone: .hint)
+        let keys = KeyTap.shared
+        let done = keys.handsFreeKey.map { "Press \($0.label)" } ?? "Tap \(keys.talk.label)"
+        return Note(text: "Hands-free on. \(done) when you're done.", symbol: "lock.fill", tone: .hint)
     }
     static let cantHear = Note(text: "Can't hear you. Check your mic.", symbol: "mic.slash.fill", tone: .warning)
     static let nothingHeard = Note(text: "Didn't catch that. Try again.", symbol: "waveform.slash", tone: .warning)

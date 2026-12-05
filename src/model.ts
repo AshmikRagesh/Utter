@@ -21,29 +21,60 @@ export type Status = {
   accessibility: boolean;
   microphone: "not_asked" | "denied" | "allowed";
   user_name: string;
-  hotkey: Hotkey;
+  shortcuts: Shortcuts;
   /** macOS's own "Press 🌐 key to" setting: 0 do nothing, 1 input source, 2 emoji, 3 dictation, -1 default. */
   fn_usage: number;
 };
 
-/** The key you hold to talk. Ids match `Hotkey` in lib.rs. */
-export type Hotkey = "fn" | "right_option" | "right_command" | "b";
+/** A key, combo or lone modifier. Matches `Shortcut` in lib.rs and Shortcut.swift. */
+export type Shortcut = { code: number; mods: number; label: string };
 
-export const HOTKEYS: { id: Hotkey; key: string; about: string }[] = [
-  { id: "fn", key: "fn", about: "Bottom left on Mac keyboards. It never types anything, so it's the easiest to hold." },
-  { id: "right_option", key: "right ⌥", about: "Right of the space bar. Shortcuts and accents with ⌥ still work." },
-  { id: "right_command", key: "right ⌘", about: "Right of the space bar. Shortcuts like ⌘C still work." },
-  { id: "b", key: "B", about: "Hold B to talk. A quick tap still types a b." },
-];
+/** What the recorder reports: a shortcut plus what kind of key it is. */
+export type Recorded = Shortcut & { typing: boolean; modifier: boolean };
 
-/** How the talk key is written on screen: "fn", "right ⌥", "B". */
-export function keyLabel(hotkey: Hotkey): string {
-  return HOTKEYS.find((k) => k.id === hotkey)?.key ?? "fn";
+export type Shortcuts = {
+  /** Hold to talk. */
+  talk: Shortcut;
+  /** Start or finish hands-free. null: double-tap the talk key. */
+  hands_free: Shortcut | null;
+  /** Stop without pasting while Utter is listening. */
+  cancel: Shortcut;
+};
+
+export const DEFAULT_SHORTCUTS: Shortcuts = {
+  talk: { code: 63, mods: 0, label: "fn" },
+  hands_free: null,
+  cancel: { code: 53, mods: 0, label: "Esc" },
+};
+
+export function sameShortcut(a: Shortcut | null, b: Shortcut | null): boolean {
+  return !!a && !!b && a.code === b.code && a.mods === b.mods;
+}
+
+/** How the talk key is written on screen: "fn", "right ⌥", "⌃⌥Space". */
+export function keyLabel(status: Status): string {
+  return status.shortcuts.talk.label;
+}
+
+/** How hands-free starts, as a short phrase: "Double-tap fn", "Press F5", "Tap right ⌘". */
+export function handsFreeLabel(shortcuts: Shortcuts): string {
+  const hf = shortcuts.hands_free;
+  if (!hf) return `Double-tap ${shortcuts.talk.label}`;
+  return `${hf.code >= 54 && hf.code <= 63 && hf.mods === 0 ? "Tap" : "Press"} ${hf.label}`;
+}
+
+/** Whether a shortcut is fn on its own, which macOS may also act on. */
+function isFn(s: Shortcut | null): boolean {
+  return !!s && s.code === 63 && s.mods === 0;
+}
+
+export function usesFn(status: Status): boolean {
+  return isFn(status.shortcuts.talk) || isFn(status.shortcuts.hands_free);
 }
 
 /** What macOS also does when fn is pressed, or null if fn is free (or not the talk key). */
 export function fnConflict(status: Status): string | null {
-  if (status.hotkey !== "fn") return null;
+  if (!usesFn(status)) return null;
   switch (status.fn_usage) {
     case 0:
       return null;

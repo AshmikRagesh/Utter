@@ -1,8 +1,22 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
-import { fnConflict, HOTKEYS, keyLabel, LANGUAGES, MODEL_MB, type Hotkey, type Status } from "./model";
+import {
+  DEFAULT_SHORTCUTS,
+  fnConflict,
+  handsFreeLabel,
+  keyLabel,
+  LANGUAGES,
+  MODEL_MB,
+  sameShortcut,
+  type Recorded,
+  type Shortcut,
+  type Shortcuts,
+  type Status,
+} from "./model";
 import {
   AccessibilityIcon,
+  CancelIcon,
+  HandsFreeIcon,
   CheckIcon,
   ChevronDownIcon,
   ChipIcon,
@@ -18,16 +32,14 @@ type Props = {
   download: number | null;
   onDownload: () => void;
   onLanguage: (code: string) => void;
-  onHotkey: (hotkey: Hotkey) => void;
+  onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
 };
 
-export function Settings({ status, count, download, onDownload, onLanguage, onHotkey, onClear }: Props) {
+export function Settings({ status, count, download, onDownload, onLanguage, onShortcuts, onClear }: Props) {
   const [confirming, setConfirming] = useState(false);
   const mic = status.microphone;
-  const key = keyLabel(status.hotkey);
-  const conflict = fnConflict(status);
-  const about = HOTKEYS.find((k) => k.id === status.hotkey)?.about ?? "";
+  const key = keyLabel(status);
 
   return (
     <div className="narrow">
@@ -50,49 +62,7 @@ export function Settings({ status, count, download, onDownload, onLanguage, onHo
         </Row>
       </Group>
 
-      <Group title="Shortcuts">
-        <Row Icon={KeyboardIcon} title="Talk key" body={about}>
-          <div className="segmented" role="radiogroup" aria-label="Talk key">
-            {HOTKEYS.map((k) => (
-              <button
-                key={k.id}
-                role="radio"
-                aria-checked={status.hotkey === k.id}
-                className={status.hotkey === k.id ? "on" : undefined}
-                onClick={() => onHotkey(k.id)}
-              >
-                {k.key}
-              </button>
-            ))}
-          </div>
-        </Row>
-        {conflict && (
-          <div className="srow-callout" role="note">
-            <p>
-              <strong>{conflict}</strong> In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”.
-            </p>
-            <button className="btn" onClick={() => call("open_keyboard_settings")}>
-              Open Keyboard Settings
-            </button>
-          </div>
-        )}
-        <Row title="Talk" body="Hold, speak, let go. Your words appear at the cursor.">
-          <span className="keys">
-            <kbd>{key}</kbd>
-          </span>
-        </Row>
-        <Row title="Hands-free" body={`Double-tap to keep talking without holding. Tap ${key} again to finish.`}>
-          <span className="keys">
-            <kbd>{key}</kbd>
-            <kbd>{key}</kbd>
-          </span>
-        </Row>
-        <Row title="Cancel" body="While Utter is listening. Nothing gets pasted.">
-          <span className="keys">
-            <kbd>esc</kbd>
-          </span>
-        </Row>
-      </Group>
+      <ShortcutsGroup status={status} onChange={onShortcuts} />
 
       <Group title="Permissions">
         <Row Icon={MicIcon} title="Microphone" body={`Utter only listens while you hold ${key}.`}>
@@ -185,6 +155,176 @@ export function Settings({ status, count, download, onDownload, onLanguage, onHo
         Utter 0.1.0 · Speech recognition by whisper.cpp · Nothing you say leaves this Mac
       </p>
     </div>
+  );
+}
+
+type Slot = keyof Shortcuts;
+
+const SLOT_NAMES: Record<Slot, string> = { talk: "Talk", hands_free: "Hands-free", cancel: "Cancel" };
+
+/** Why a recorded shortcut can't be used for this action, or null if it can. */
+function problemWith(slot: Slot, got: Recorded, shortcuts: Shortcuts): string | null {
+  for (const other of Object.keys(SLOT_NAMES) as Slot[]) {
+    if (other !== slot && sameShortcut(shortcuts[other], got)) {
+      return `${got.label} is already the ${SLOT_NAMES[other]} shortcut.`;
+    }
+  }
+  if (slot === "talk" && got.typing && got.mods !== 0) {
+    return `${got.label} types a capital letter. Use the key on its own, or add ⌃, ⌥ or ⌘.`;
+  }
+  if (slot === "hands_free" && got.typing) {
+    return `${got.label} types text, so it would start Utter while you write. Try an F key, or add ⌃, ⌥ or ⌘.`;
+  }
+  if (slot === "cancel" && got.modifier) {
+    return `Pick a key like Esc, or a combination like ⌃Q. ${got.label} on its own is used in too many shortcuts.`;
+  }
+  return null;
+}
+
+function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Shortcuts) => void }) {
+  const shortcuts = status.shortcuts;
+  const [recording, setRecording] = useState<Slot | null>(null);
+  const [problem, setProblem] = useState<{ slot: Slot; text: string } | null>(null);
+  const recordingRef = useRef<Slot | null>(null);
+  const conflict = fnConflict(status);
+  const talk = shortcuts.talk.label;
+
+  const stop = () => {
+    if (recordingRef.current) call("stop_recording");
+  };
+
+  // Leaving the page or the window stops recording, so keys aren't caught by surprise.
+  useEffect(() => {
+    window.addEventListener("blur", stop);
+    return () => {
+      window.removeEventListener("blur", stop);
+      stop();
+    };
+  }, []);
+
+  const record = async (slot: Slot) => {
+    if (recordingRef.current === slot) {
+      stop();
+      return;
+    }
+    recordingRef.current = slot;
+    setRecording(slot);
+    setProblem(null);
+    const got = await call<Recorded | null>("record_shortcut");
+    if (recordingRef.current !== slot) return; // replaced by another recording
+    recordingRef.current = null;
+    setRecording(null);
+    if (!got) return;
+    const text = problemWith(slot, got, shortcuts);
+    if (text) {
+      setProblem({ slot, text });
+      return;
+    }
+    const { code, mods, label } = got;
+    onChange({ ...shortcuts, [slot]: { code, mods, label } });
+  };
+
+  const reset = (slot: Slot) => {
+    stop();
+    setProblem(null);
+    onChange({ ...shortcuts, [slot]: DEFAULT_SHORTCUTS[slot] });
+  };
+
+  const field = (slot: Slot, placeholder?: string) => (
+    <ShortcutField
+      value={shortcuts[slot]}
+      placeholder={placeholder}
+      recording={recording === slot}
+      changed={!sameShortcut(shortcuts[slot], DEFAULT_SHORTCUTS[slot]) && shortcuts[slot] !== DEFAULT_SHORTCUTS[slot]}
+      disabled={!status.accessibility}
+      name={SLOT_NAMES[slot]}
+      onRecord={() => record(slot)}
+      onReset={() => reset(slot)}
+    />
+  );
+  const problemFor = (slot: Slot) =>
+    problem?.slot === slot && (
+      <p className="srow-problem" role="alert">
+        {problem.text}
+      </p>
+    );
+
+  return (
+    <Group title="Shortcuts">
+      <Row Icon={KeyboardIcon} title="Talk" body="Hold it, speak, let go. Your words appear at the cursor.">
+        {field("talk")}
+      </Row>
+      {problemFor("talk")}
+      {conflict && (
+        <div className="srow-callout" role="note">
+          <p>
+            <strong>{conflict}</strong> In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”.
+          </p>
+          <button className="btn" onClick={() => call("open_keyboard_settings")}>
+            Open Keyboard Settings
+          </button>
+        </div>
+      )}
+      <Row
+        Icon={HandsFreeIcon}
+        title="Hands-free"
+        body={
+          shortcuts.hands_free
+            ? `${handsFreeLabel(shortcuts)} to talk without holding anything. ${handsFreeLabel(shortcuts).split(" ")[0]} it again to finish.`
+            : `Double-tap ${talk} to talk without holding anything. Tap ${talk} again to finish.`
+        }
+      >
+        {field("hands_free", `${talk} ${talk}`)}
+      </Row>
+      {problemFor("hands_free")}
+      <Row Icon={CancelIcon} title="Cancel" body="Stops Utter while it's listening. Nothing gets pasted.">
+        {field("cancel")}
+      </Row>
+      {problemFor("cancel")}
+      <p className="srow-foot">
+        {status.accessibility
+          ? "Click a shortcut, then press the key or keys you want. A modifier like right ⌥ works on its own. Esc stops."
+          : "Turn on Accessibility below to change shortcuts."}
+      </p>
+    </Group>
+  );
+}
+
+/** Shows a shortcut as keycaps; click to record a new one. */
+function ShortcutField(props: {
+  value: Shortcut | null;
+  placeholder?: string;
+  recording: boolean;
+  changed: boolean;
+  disabled: boolean;
+  name: string;
+  onRecord: () => void;
+  onReset: () => void;
+}) {
+  const { value, placeholder, recording, changed, disabled, name, onRecord, onReset } = props;
+  const shown = value?.label ?? placeholder ?? "";
+  return (
+    <span className="shortcut-field">
+      {changed && !recording && (
+        <button className="link-btn" onClick={onReset} aria-label={`Reset ${name} shortcut`}>
+          Reset
+        </button>
+      )}
+      <button
+        className={`shortcut${recording ? " recording" : ""}${value ? "" : " placeholder"}`}
+        onClick={onRecord}
+        disabled={disabled}
+        aria-label={recording ? `Recording ${name} shortcut. Press keys, or Esc to stop.` : `${name} shortcut: ${value ? shown : `double-tap ${placeholder?.split(" ")[0]}`}. Click to change.`}
+      >
+        {recording ? (
+          <span className="shortcut-wait">Press keys…</span>
+        ) : value ? (
+          <kbd>{shown}</kbd>
+        ) : (
+          shown.split(" ").map((k, i) => <kbd key={i}>{k}</kbd>)
+        )}
+      </button>
+    </span>
   );
 }
 

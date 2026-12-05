@@ -15,6 +15,7 @@ import {
   type Entry,
   type Stats,
   type Status,
+  usesFn,
 } from "./model";
 import {
   CheckIcon,
@@ -46,7 +47,7 @@ export function Home({ status, history, download, onDownload, onRemove }: Props)
   const stats = useMemo(() => computeStats(history), [history]);
   const [tipOpen, setTipOpen] = useState(() => localStorage.getItem(TIP_KEY) !== "1");
   const setupNeeded = needsSetup(status);
-  const talkKey = keyLabel(status.hotkey);
+  const talkKey = keyLabel(status);
   const name = status.user_name;
   const greeting =
     history.length === 0 && setupNeeded
@@ -69,7 +70,7 @@ export function Home({ status, history, download, onDownload, onRemove }: Props)
             <Setup status={status} download={download} onDownload={onDownload} />
           ) : (
             <Collapse open={tipOpen}>
-              <Tip talkKey={talkKey} onClose={closeTip} />
+              <Tip status={status} onClose={closeTip} />
             </Collapse>
           )}
           <Dictations history={history} talkKey={talkKey} onRemove={onRemove} />
@@ -106,7 +107,9 @@ function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
   );
 }
 
-function Tip({ talkKey, onClose }: { talkKey: string; onClose: () => void }) {
+function Tip({ status, onClose }: { status: Status; onClose: () => void }) {
+  const { talk, hands_free, cancel } = status.shortcuts;
+  const talkKey = talk.label;
   return (
     <section className="tip">
       <div className="tip-visual" aria-hidden>
@@ -122,12 +125,18 @@ function Tip({ talkKey, onClose }: { talkKey: string; onClose: () => void }) {
         <p>Speak, let go, and your words appear wherever your cursor is.</p>
         <ul className="tip-keys">
           <li>
-            <kbd>{talkKey}</kbd>
-            <kbd>{talkKey}</kbd>
-            <span>Double-tap for hands-free</span>
+            {hands_free ? (
+              <kbd>{hands_free.label}</kbd>
+            ) : (
+              <>
+                <kbd>{talkKey}</kbd>
+                <kbd>{talkKey}</kbd>
+              </>
+            )}
+            <span>{hands_free ? "Hands-free" : "Double-tap for hands-free"}</span>
           </li>
           <li>
-            <kbd>esc</kbd>
+            <kbd>{cancel.code === 53 && cancel.mods === 0 ? "esc" : cancel.label}</kbd>
             <span>Cancel</span>
           </li>
         </ul>
@@ -141,7 +150,8 @@ function Tip({ talkKey, onClose }: { talkKey: string; onClose: () => void }) {
 
 /** A big keycap: "fn", "B", or a modifier glyph with "right" above it. */
 function KeyCap({ label }: { label: string }) {
-  const [side, glyph] = label.includes(" ") ? label.split(" ") : ["", label];
+  const sided = /^(left|right) /.exec(label);
+  const [side, glyph] = sided ? [sided[1], label.slice(sided[0].length)] : ["", label];
   return (
     <span className={`tip-key${side ? " has-side" : ""}${glyph.length > 1 ? " word" : ""}`}>
       {side && <small>{side}</small>}
@@ -154,7 +164,7 @@ const COUNT_WORDS = ["", "One", "Two", "Three", "Four"];
 
 function Setup({ status, download, onDownload }: { status: Status; download: number | null; onDownload: () => void }) {
   const mic = status.microphone;
-  const talkKey = keyLabel(status.hotkey);
+  const talkKey = keyLabel(status);
   const conflict = fnConflict(status);
   const steps = [
     {
@@ -205,7 +215,7 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
       ),
     },
   ];
-  if (status.hotkey === "fn") {
+  if (usesFn(status)) {
     steps.push({
       key: "fn",
       done: conflict === null,

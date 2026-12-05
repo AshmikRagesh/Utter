@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call, on } from "./api";
-import { fnConflict, keyLabel, setupNeeded, type Entry, type Hotkey, type Phase, type Status } from "./model";
+import { fnConflict, keyLabel, setupNeeded, type Entry, type Shortcuts, type Phase, type Status } from "./model";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
@@ -154,9 +154,9 @@ export default function App() {
     call("set_language", { language });
   };
 
-  const setHotkey = (hotkey: Hotkey) => {
-    setStatus((s) => s && { ...s, hotkey });
-    call("set_hotkey", { hotkey });
+  const setShortcuts = (shortcuts: Shortcuts) => {
+    setStatus((s) => s && { ...s, shortcuts });
+    call("set_shortcuts", { shortcuts });
   };
 
   const setVocabulary = (vocabulary: string) => {
@@ -212,7 +212,7 @@ export default function App() {
                   download={download}
                   onDownload={startDownload}
                   onLanguage={setLanguage}
-                  onHotkey={setHotkey}
+                  onShortcuts={setShortcuts}
                   onClear={clearHistory}
                 />
               )}
@@ -264,7 +264,7 @@ function StatusCard({ status, phase }: { status: Status; phase: Phase }) {
     title = "Ready";
     hint = (
       <>
-        Hold <kbd>{keyLabel(status.hotkey)}</kbd> in any app to talk.
+        Hold <kbd>{keyLabel(status)}</kbd> in any app to talk.
       </>
     );
   }

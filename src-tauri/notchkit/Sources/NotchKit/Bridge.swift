@@ -104,11 +104,34 @@ enum Microphone {
     }
 }
 
-/// Which key to listen to: "fn", "right_option", "right_command" or "b".
-@_cdecl("notch_set_hotkey")
-public func notch_set_hotkey(_ name: UnsafePointer<CChar>?) {
-    let key = name.flatMap { Hotkey(rawValue: String(cString: $0)) } ?? .fn
-    DispatchQueue.main.async { KeyTap.shared.use(key) }
+/// The shortcuts, as JSON: {"talk": {code, mods, label}, "hands_free": … or null, "cancel": …}.
+@_cdecl("notch_set_shortcuts")
+public func notch_set_shortcuts(_ json: UnsafePointer<CChar>?) {
+    guard let json else { return }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    guard let shortcuts = try? decoder.decode(Shortcuts.self, from: Data(String(cString: json).utf8)) else {
+        log("couldn't read shortcuts")
+        return
+    }
+    DispatchQueue.main.async { KeyTap.shared.use(shortcuts) }
+}
+
+public typealias UtterRecorded = @convention(c) (UnsafePointer<CChar>?) -> Void
+
+/// Report the next shortcut pressed as JSON (`Recorded`), or null if stopped.
+@_cdecl("notch_record_shortcut")
+public func notch_record_shortcut(_ done: UtterRecorded) {
+    DispatchQueue.main.async {
+        KeyTap.shared.record { shortcut in
+            if let shortcut { Recorded(shortcut).json.withCString { done($0) } } else { done(nil) }
+        }
+    }
+}
+
+@_cdecl("notch_stop_recording")
+public func notch_stop_recording() {
+    DispatchQueue.main.async { KeyTap.shared.stopRecording() }
 }
 
 /// What macOS does when fn (🌐) is pressed alone, from Keyboard settings:
