@@ -63,7 +63,9 @@ extension Note {
 enum Island {
     static let wing: CGFloat = 80            // each side of the notch while listening
     static let wingInset: CGFloat = 16       // content inset from the outer edge
-    static let drop: CGFloat = 6             // how far the listening island hangs below the notch
+    static let drop: CGFloat = 6             // how far the island hangs below the notch when done
+    static let waveRow: CGFloat = 38         // the full-width voice wave under the notch
+    static let waveInset: CGFloat = 18       // wave inset from the island's sides
     static let shoulder: CGFloat = 6         // outward flare where it meets the screen edge
     static let compactRadius: CGFloat = 16
     static let noteRadius: CGFloat = 20
@@ -137,6 +139,9 @@ final class Controller: ObservableObject {
     @Published private(set) var locked = false
     @Published private(set) var appIcon: NSImage?
     @Published private(set) var cardText = ""
+    /// When this dictation started and stopped, for the timer beside the notch.
+    @Published private(set) var talkStarted: Date?
+    @Published private(set) var talkEnded: Date?
     @Published private(set) var visible = false
     @Published private(set) var shakes: CGFloat = 0
     @Published var metrics = NotchMetrics(width: 8, height: 30, hasNotch: false)
@@ -145,6 +150,7 @@ final class Controller: ObservableObject {
     private(set) var armed = false
 
     private var micOpen = false
+    private var startSoundPending = false
     private var pendingProblem: Note?
     private var panel: IslandPanel?
     private var quietSince: Date?
@@ -209,7 +215,7 @@ final class Controller: ObservableObject {
                 ? IslandLayout(size: CGSize(width: metrics.width, height: band), radius: 8, shoulder: 0)
                 : IslandLayout(size: CGSize(width: compact * 0.5, height: 0), radius: 0, shoulder: 0)
         case .listening, .writing, .done:
-            let top = band + Island.drop
+            let top = band + (phase == .done ? Island.drop : Island.waveRow)
             guard let note else {
                 return IslandLayout(size: CGSize(width: compact, height: top), radius: Island.compactRadius, shoulder: Island.shoulder)
             }
@@ -284,7 +290,9 @@ final class Controller: ObservableObject {
         Bridge.stop?(transcribe)
     }
 
-    func beginListening(handsFree: Bool) {
+    /// `sound: false` holds the start sound back until it's clear this is
+    /// dictation (a quick tap of a modifier might not be); see `confirmListening`.
+    func beginListening(handsFree: Bool, sound: Bool = true) {
         if !armed { arm() }
         guard armed else { return }
         if let problem = pendingProblem ?? microphoneProblem() {
@@ -305,8 +313,11 @@ final class Controller: ObservableObject {
             note = handsFree ? .handsFreeOn : nil
             locked = handsFree
             phase = .listening
+            talkStarted = Date()
+            talkEnded = nil
         }
-        Sounds.shared.play(.start)
+        if sound { Sounds.shared.play(.start) }
+        startSoundPending = !sound
         log("listening\(handsFree ? " (hands-free)" : "")")
 
         if handsFree {
@@ -320,6 +331,28 @@ final class Controller: ObservableObject {
                 self.clear(.handsFreeHint, after: 3.5)
             }
         }
+    }
+
+    /// The key was held long enough, or double-tapped: play the start sound
+    /// that `beginListening(sound: false)` held back.
+    func confirmListening() {
+        guard phase == .listening, startSoundPending else { return }
+        startSoundPending = false
+        Sounds.shared.play(.start)
+    }
+
+    /// Already listening from the first tap; the second tap locks it on.
+    func goHandsFree() {
+        guard phase == .listening, !locked else { return }
+        confirmListening()
+        hintWork?.cancel()
+        withAnimation(Motion.morph) {
+            locked = true
+            note = .handsFreeOn
+        }
+        usedHandsFree = true
+        log("hands-free")
+        clear(.handsFreeOn, after: 2.2)
     }
 
     private func microphoneProblem() -> Note? {
@@ -338,6 +371,7 @@ final class Controller: ObservableObject {
         armed = false
         cancelTimers()
         Sounds.shared.play(.stop)
+        talkEnded = Date()
         withAnimation(Motion.morph) {
             note = nil
             locked = false
@@ -347,16 +381,19 @@ final class Controller: ObservableObject {
         closeMic(transcribe: true)
     }
 
-    func cancel() {
+    /// Esc, or a press that turned out not to be dictation. `quietly` skips
+    /// the stop sound (a lone tap or a shortcut shouldn't make noise).
+    func cancel(quietly: Bool = false) {
         if phase == .card { dismissCard(); return }
         guard armed || phase == .listening else { return }
         let wasVisible = phase == .listening
         armed = false
         pendingProblem = nil
         closeMic(transcribe: false)
-        log("cancelled")
+        log(quietly ? "dismissed" : "cancelled")
         if wasVisible {
-            Sounds.shared.play(.stop)
+            if !quietly && !startSoundPending { Sounds.shared.play(.stop) }
+            startSoundPending = false
             close()
         }
     }
@@ -572,6 +609,8 @@ extension Controller {
         panel?.place()
         visible = true
         let start = Date()
+        talkStarted = start.addingTimeInterval(-4)
+        talkEnded = state == "writing" ? start : nil
         let voice = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { timer in
             let t = Date().timeIntervalSince(start)
             if t > 20 { timer.invalidate(); return }

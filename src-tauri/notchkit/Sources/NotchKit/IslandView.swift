@@ -25,10 +25,17 @@ struct IslandView: View {
 
     private var phase: Phase { controller.phase }
     private var showsWings: Bool { phase == .listening || phase == .writing || phase == .done }
+    private var showsWave: Bool { phase == .listening || phase == .writing }
 
     private var content: some View {
         VStack(spacing: 0) {
-            band.frame(height: controller.metrics.height + (showsWings ? Island.drop : 0))
+            band.frame(height: controller.metrics.height + (phase == .done ? Island.drop : 0))
+            if showsWave {
+                VoiceWave(processing: phase == .writing,
+                          width: controller.layout.size.width - 2 * Island.waveInset)
+                    .frame(height: Island.waveRow)
+                    .transition(.bloom)
+            }
             if phase == .card {
                 CardView(controller: controller).transition(.bloom)
             } else if let note = controller.note {
@@ -58,7 +65,9 @@ struct IslandView: View {
                 if phase == .done {
                     DoneMark().transition(.pop)
                 } else if showsWings {
-                    Waveform(processing: phase == .writing).transition(.bloom)
+                    TalkTimer(started: controller.talkStarted, ended: controller.talkEnded,
+                              live: phase == .listening)
+                        .transition(.bloom)
                 }
             }
             .padding(.trailing, Island.wingInset + 1)
@@ -135,68 +144,132 @@ struct AppBadge: View {
     }
 }
 
-/// Nine bars that follow your voice at full height, then glide into a
-/// travelling blue shimmer while Utter writes.
-struct Waveform: View {
-    var processing: Bool
-    @State private var changedAt = Date.distantPast
-    @State private var bars = BarState()
+/// How long you've been talking, beside the notch. A dot breathes while
+/// the mic is open; the time stops when you let go.
+struct TalkTimer: View {
+    let started: Date?
+    let ended: Date?
+    let live: Bool
 
-    static let count = 9
-    static let width: CGFloat = 3
-    static let spacing: CGFloat = 2.5
-    static let minHeight: CGFloat = 4
-    static let maxHeight: CGFloat = 24
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { context in
+            let end = ended ?? context.date
+            let seconds = max(0, Int(end.timeIntervalSince(started ?? end)))
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(live ? Palette.blue : Color.white.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                    .opacity(live ? 0.55 + 0.45 * sin(context.date.timeIntervalSinceReferenceDate * 4) : 1)
+                Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
+                    .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(live ? 0.86 : 0.5))
+            }
+        }
+    }
+}
+
+/// The voice, across the whole island: what you just said starts at the
+/// centre and flows out to both edges, so the wave is a short history of
+/// your voice. Louder is taller. While Utter writes, it turns blue and a
+/// shimmer travels outward.
+struct VoiceWave: View {
+    var processing: Bool
+    var width: CGFloat
+    @State private var changedAt = Date.distantPast
+    @State private var state = WaveState()
+
+    static let barWidth: CGFloat = 3
+    static let gap: CGFloat = 2.6
+    static let minHeight: CGFloat = 3
+    static let maxHeight: CGFloat = 26
 
     var body: some View {
         TimelineView(.animation) { context in
             let t = context.date.timeIntervalSinceReferenceDate
-            let k = min(1, max(0, context.date.timeIntervalSince(changedAt) / 0.35))
+            let k = min(1, max(0, context.date.timeIntervalSince(changedAt) / 0.4))
             let eased = k * k * (3 - 2 * k)
             let blend = processing ? eased : 1 - eased
-            let heights = bars.step(time: t, level: LevelMeter.shared.level, processing: blend)
-            HStack(spacing: Self.spacing) {
-                ForEach(0..<Self.count, id: \.self) { i in
-                    Capsule()
-                        .fill(Self.color(i, t, blend))
-                        .frame(width: Self.width, height: heights[i])
+            let count = Self.count(for: width)
+            let heights = state.step(time: t, level: LevelMeter.shared.level, writing: blend, count: count)
+            Canvas { ctx, size in
+                let total = CGFloat(count) * Self.barWidth + CGFloat(count - 1) * Self.gap
+                var x = (size.width - total) / 2
+                let mid = size.height / 2
+                let half = count / 2
+                for i in 0..<count {
+                    let h = heights[i]
+                    let d = Double(abs(i - half)) / Double(max(half, 1))
+                    let rect = CGRect(x: x, y: mid - h / 2, width: Self.barWidth, height: h)
+                    ctx.fill(Path(roundedRect: rect, cornerRadius: Self.barWidth / 2),
+                             with: .color(Self.color(distance: d, t, blend)))
+                    x += Self.barWidth + Self.gap
                 }
             }
-            .frame(height: Self.maxHeight)
         }
+        .frame(width: max(0, width))
         .onChange(of: processing) { _, _ in changedAt = Date() }
     }
 
-    /// White while listening; blue (#64D2FF) with a moving highlight while writing.
-    private static func color(_ i: Int, _ t: Double, _ blend: Double) -> Color {
-        let shimmer = 0.5 + 0.5 * sin(t * 6.5 - Double(i) * 0.7)
-        let opacity = 1 - blend * (0.45 - 0.45 * shimmer)
+    /// An odd number of bars, so one sits right under the middle of the notch.
+    static func count(for width: CGFloat) -> Int {
+        let n = max(9, Int((width + gap) / (barWidth + gap)))
+        return n % 2 == 0 ? n - 1 : n
+    }
+
+    /// White fading towards the edges while listening; blue with a moving
+    /// highlight while writing.
+    private static func color(distance d: Double, _ t: Double, _ blend: Double) -> Color {
+        let edge = 1 - 0.6 * pow(d, 1.5)
+        let shimmer = 0.5 + 0.5 * sin(t * 7 - d * 9)
+        let opacity = edge * (1 - blend * (0.5 - 0.5 * shimmer))
         return Color(red: 1 - 0.61 * blend, green: 1 - 0.18 * blend, blue: 1).opacity(opacity)
     }
 }
 
-/// Per-bar heights, each eased towards its target every frame so the bars
-/// move like liquid instead of jumping with every mic reading.
-final class BarState {
-    private var heights = [CGFloat](repeating: Waveform.minHeight, count: Waveform.count)
+/// The wave's memory and motion. Mic loudness is sampled 45 times a second
+/// into a short history; bar n from the centre shows the loudness from n
+/// samples ago. Each bar eases towards its target every frame, quick to rise
+/// and slower to fall, so it moves like liquid rather than flickering.
+final class WaveState {
+    private var heights: [CGFloat] = []
+    private var history: [Double] = []
     private var last: Double = 0
-    private static let envelope: [Double] = [0.46, 0.66, 0.84, 0.96, 1, 0.96, 0.84, 0.66, 0.46]
-    private static let phases: [Double] = [0.3, 2.1, 4.4, 1.2, 5.6, 3.3, 0.9, 4.9, 2.6]
+    private var sinceSample: Double = 0
+    private static let sampleRate = 45.0
 
-    func step(time t: Double, level: CGFloat, processing blend: Double) -> [CGFloat] {
+    func step(time t: Double, level: CGFloat, writing blend: Double, count: Int) -> [CGFloat] {
+        let half = count / 2
+        if heights.count != count {
+            heights = Array(repeating: VoiceWave.minHeight, count: count)
+            history = Array(repeating: 0, count: half + 1)
+        }
         let dt = last == 0 ? 1.0 / 60 : min(0.05, max(0, t - last))
         last = t
+
         // Normal speech lands near the top; quiet speech still moves clearly.
-        let loud = min(1, pow(Double(level), 0.8) * 1.4)
-        let range = Double(Waveform.maxHeight - Waveform.minHeight)
-        for i in 0..<heights.count {
-            let p = Self.phases[i]
-            let jitter = 0.62 + 0.38 * (0.5 + 0.5 * sin(t * 9.3 + p)) * (0.6 + 0.4 * sin(t * 3.7 + p * 1.7))
-            let listening = range * loud * Self.envelope[i] * jitter
-            let writing = 6 * (0.5 + 0.5 * sin(t * 6.5 - Double(i) * 0.7))
-            let target = Double(Waveform.minHeight) + listening + (writing - listening) * blend
+        let loud = min(1, pow(Double(level), 0.75) * 1.45)
+        sinceSample += dt
+        while sinceSample >= 1 / Self.sampleRate {
+            sinceSample -= 1 / Self.sampleRate
+            history.removeLast()
+            history.insert(loud, at: 0)
+        }
+        history[0] = max(history[0], loud) // the centre always shows right now
+
+        let range = Double(VoiceWave.maxHeight - VoiceWave.minHeight)
+        for i in 0..<count {
+            let n = abs(i - half)
+            let d = Double(n) / Double(max(half, 1))
+            let taper = 1 - 0.5 * pow(d, 1.6)
+            // A little per-bar texture so it reads as a voice, not a bar chart.
+            let grain = 0.78 + 0.22 * sin(Double(i) * 2.39 + t * 6.1)
+            // When it's quiet, a slow ripple keeps the wave alive.
+            let ripple = 1.6 * (0.5 + 0.5 * sin(t * 3.2 - Double(n) * 0.42)) * (1 - d)
+            let listening = range * history[min(n, history.count - 1)] * taper * grain + ripple
+            let writing = 3 + 8 * (0.5 + 0.5 * sin(t * 7 - d * 9)) * taper
+            let target = Double(VoiceWave.minHeight) + listening + (writing - listening) * blend
             let current = Double(heights[i])
-            let rate = target > current ? 30.0 : 11.0      // quick to rise, slower to fall
+            let rate = target > current ? 34.0 : 12.0
             heights[i] = CGFloat(current + (target - current) * (1 - exp(-rate * dt)))
         }
         return heights
@@ -262,6 +335,7 @@ enum Palette {
     static let green = Color(red: 0.19, green: 0.82, blue: 0.35)
     static let orange = Color(red: 1, green: 0.62, blue: 0.04)
     static let red = Color(red: 1, green: 0.27, blue: 0.23)
+    static let blue = Color(red: 0.39, green: 0.82, blue: 1)
 }
 
 extension Note.Tone {

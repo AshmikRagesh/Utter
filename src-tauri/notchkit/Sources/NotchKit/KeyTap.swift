@@ -69,12 +69,21 @@ final class KeyTap {
     private let escKey: Int64 = 53
     private let typingWindow: TimeInterval = 0.6
     private let doubleTapWindow: TimeInterval = 0.28
+    // Modifier keys never type anything, so the island can open at once.
+    // A press shorter than `tapMax` is a tap: the island waits
+    // `modifierDoubleTap` for a second one before going away.
+    private let modifierDelay: TimeInterval = 0.05
+    private let tapMax: TimeInterval = 0.3
+    private let modifierDoubleTap: TimeInterval = 0.38
+    /// The Globe key's own key event, sent alongside fn on newer keyboards.
+    private let globeKey: Int64 = 179
     private let modifierFlags: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift, .maskSecondaryFn]
 
     private var tap: CFMachPort?
     private var retryTimer: Timer?
 
     private var lastOtherKeyAt: TimeInterval = 0
+    private var pressedAt: TimeInterval = 0
     private var keyDown = false
     private var cold = false
     private var holdFired = false
@@ -210,21 +219,35 @@ final class KeyTap {
         if let pending = secondTapWork {
             pending.cancel()
             secondTapWork = nil
-            controller.beginListening(handsFree: true)
+            if controller.phase == .listening {
+                controller.goHandsFree()
+            } else {
+                controller.beginListening(handsFree: true)
+            }
             swallowRelease = true
             return nil
         }
 
+        pressedAt = now
         cold = now - lastOtherKeyAt > typingWindow
-        if cold { controller.arm() } // open the mic now so the first word isn't lost
+        if cold || hotkey.isModifier { controller.arm() } // open the mic now so the first word isn't lost
 
+        let modifier = hotkey.isModifier
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.keyDown, !self.abandoned, !self.swallowRelease else { return }
             self.holdFired = true
-            self.controller.beginListening(handsFree: false)
+            self.controller.beginListening(handsFree: false, sound: !modifier)
+            if modifier {
+                // Still held after a tap's length: it's dictation, say so.
+                DispatchQueue.main.asyncAfter(deadline: .now() + self.tapMax - self.modifierDelay) { [weak self] in
+                    guard let self, self.keyDown else { return }
+                    self.controller.confirmListening()
+                }
+            }
         }
         holdWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + controller.holdDelay, execute: work)
+        let delay = modifier ? modifierDelay : controller.holdDelay
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         return nil
     }
 
@@ -233,19 +256,36 @@ final class KeyTap {
         holdWork?.cancel()
         holdWork = nil
         if swallowRelease || abandoned { return nil }
+        if hotkey.isModifier {
+            let held = ProcessInfo.processInfo.systemUptime - pressedAt
+            if held >= tapMax {
+                if holdFired && !controller.locked { controller.finish() }
+                else if !holdFired { controller.disarm() }
+                return nil
+            }
+            // A tap. The island may already be up: keep it there briefly in
+            // case a second tap follows (hands-free); otherwise let it go.
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.secondTapWork = nil
+                self.dropTap()
+            }
+            secondTapWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + modifierDoubleTap, execute: work)
+            return nil
+        }
         if holdFired {
             if !controller.locked { controller.finish() }
             return nil
         }
         // A quick tap. Wait briefly to see if a second tap follows. B only
         // waits when it came "cold"; mid-typing it's just a letter.
-        if hotkey.isModifier || cold {
-            let typesLetter = !hotkey.isModifier
+        if cold {
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.secondTapWork = nil
                 self.controller.disarm()
-                if typesLetter { self.typeKey() }
+                self.typeKey()
             }
             secondTapWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + doubleTapWindow, execute: work)
@@ -260,7 +300,16 @@ final class KeyTap {
     private func abandon() {
         holdWork?.cancel()
         abandoned = true
-        controller.disarm()
+        dropTap()
+    }
+
+    /// Put away whatever a tap or shortcut opened: the island if it showed, else just the mic.
+    private func dropTap() {
+        if controller.phase == .listening && !controller.locked {
+            controller.cancel(quietly: true)
+        } else {
+            controller.disarm()
+        }
     }
 
     private func otherKeyPressed(_ event: CGEvent, code: Int64, now: TimeInterval) -> Unmanaged<CGEvent>? {
@@ -274,20 +323,18 @@ final class KeyTap {
         lastOtherKeyAt = now
 
         if hotkey.isModifier {
-            if keyDown && !swallowRelease {
-                if !holdFired {
-                    abandon() // fn + ←, right ⌘ + C…
-                } else if !controller.locked {
-                    // A shortcut while talking (holding fn, then ↓ for Page
-                    // Down): this hold was never meant as dictation.
-                    controller.cancel()
-                    swallowRelease = true
-                }
+            // fn's own Globe event isn't "another key".
+            if code == globeKey || code == hotkey.keycode { return Unmanaged.passUnretained(event) }
+            if keyDown && !swallowRelease && !controller.locked {
+                // A shortcut (fn + ←, right ⌘ + C, holding fn then ↓ for
+                // Page Down): this press was never meant as dictation.
+                abandon()
+                swallowRelease = true
             }
             if let pending = secondTapWork {
                 pending.cancel()
                 secondTapWork = nil
-                controller.disarm()
+                dropTap()
             }
             return Unmanaged.passUnretained(event)
         }
