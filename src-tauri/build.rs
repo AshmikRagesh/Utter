@@ -58,4 +58,14 @@ fn build_notchkit() {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+
+    // whisper.cpp's Metal code checks the macOS version at runtime
+    // (@available), which needs clang's runtime library. rustc links with
+    // -nodefaultlibs, so add it explicitly.
+    if let Ok(out) = Command::new("xcrun").args(["clang", "--print-file-name=libclang_rt.osx.a"]).output() {
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if std::path::Path::new(&path).is_file() {
+            println!("cargo:rustc-link-arg={path}");
+        }
+    }
 }

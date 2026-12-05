@@ -79,6 +79,11 @@ cd src-tauri && cargo run --release --example transcribe -- \
 - **Hardened runtime**: signed builds run with it, which silences the microphone (no prompt, just zeros)
   unless `Entitlements.plist` declares `com.apple.security.device.audio-input`. Keep that file.
 - **Quitting**: the Whisper model must be freed before exit (`RunEvent::Exit`), or the Metal backend aborts.
+- **Minimum macOS 14** (`minimumSystemVersion` in `tauri.conf.json`). Without it Tauri targets 10.13 and
+  whisper.cpp fails to compile on a clean build. With it, whisper.cpp's Metal code needs clang's runtime
+  library (`___isPlatformVersionAtLeast`), which `build.rs` links explicitly.
+- **Island buttons are drawn by hand** (`PillButton`): system buttons render dimmed because the island's
+  window never becomes active.
 
 ## Permissions (macOS)
 

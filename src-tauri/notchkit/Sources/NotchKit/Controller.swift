@@ -374,7 +374,9 @@ final class Controller: ObservableObject {
         if focus == false {
             openCard(text)
         } else {
-            Paster.paste(Focus.spaced(text))
+            // If we couldn't tell, keep the text on the clipboard too, so ⌘V
+            // still works if the paste went nowhere.
+            Paster.paste(Focus.spaced(text), keep: focus == nil)
             withAnimation(Motion.morph) { phase = .done }
             autoClose(after: 0.8)
         }

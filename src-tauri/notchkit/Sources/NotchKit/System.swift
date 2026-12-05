@@ -13,22 +13,18 @@ enum Focus {
     /// Why the last `editableFocus()` answered the way it did, for the log.
     static var lastReason = ""
 
-    /// true: a text box has focus. false: we're sure nothing editable does.
-    /// nil: can't tell; the caller should paste anyway.
+    /// true: a text field has focus. false: nothing editable does, so show
+    /// the copy card. nil: the app didn't answer; paste anyway.
     static func editableFocus() -> Bool? {
-        let app = NSWorkspace.shared.frontmostApplication
-        let name = app?.bundleIdentifier ?? "unknown app"
-        // Chromium and Electron apps (Chrome, Slack, VS Code, Claude...) build
-        // their accessibility tree lazily, so "nothing focused" there often
-        // just means "not ready yet".
-        let lazy = isChromium(app)
-
+        let name = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown app"
         let system = AXUIElementCreateSystemWide()
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
         guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
             lastReason = "\(name): no focused element (AX \(error.rawValue))"
-            return error == .noValue && !lazy ? false : nil
+            // .noValue means the app says nothing has focus. Any other error
+            // means it didn't answer at all.
+            return error == .noValue ? false : nil
         }
         let element = value as! AXUIElement
 
@@ -36,22 +32,21 @@ enum Focus {
         lastReason = "\(name): \(role)"
         if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) { return true }
         if boolAttribute(element, "AXEditable") == true { return true }
-
+        // Inside a rich-text editor on a web page (contenteditable).
+        var ancestor: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, "AXEditableAncestor" as CFString, &ancestor) == .success,
+           ancestor != nil {
+            return true
+        }
         var settable: DarwinBoolean = false
         if AXUIElementIsAttributeSettable(element, kAXSelectedTextRangeAttribute as CFString, &settable) == .success,
            settable.boolValue {
             return true
         }
-        if lazy || ["AXWebArea", "AXGroup", "AXUnknown", "no role"].contains(role) { return nil }
-        return false
-    }
-
-    /// Chromium-based apps ship a "<Name> Framework.framework" (Electron
-    /// apps an "Electron Framework.framework").
-    private static func isChromium(_ app: NSRunningApplication?) -> Bool {
-        guard let frameworks = app?.bundleURL?.appendingPathComponent("Contents/Frameworks").path,
-              let items = try? FileManager.default.contentsOfDirectory(atPath: frameworks) else { return false }
-        return items.contains { $0.hasSuffix(" Framework.framework") }
+        // A web page, button, list or anything else that isn't editable:
+        // pasting would go nowhere (Chrome reports the page as AXWebArea
+        // when no field is clicked).
+        return role == "no role" ? nil : false
     }
 
     private static func focusedElement() -> AXUIElement? {
@@ -111,7 +106,9 @@ enum Focus {
 enum Paster {
     /// Paste via the clipboard, then put back everything that was there
     /// before (text, images, files), unless something else copied meanwhile.
-    static func paste(_ text: String) {
+    /// `keep`: leave the text on the clipboard afterwards, as a fallback for
+    /// when we couldn't tell whether a text field had focus.
+    static func paste(_ text: String, keep: Bool = false) {
         let pasteboard = NSPasteboard.general
         let saved: [NSPasteboardItem] = (pasteboard.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()
@@ -124,13 +121,15 @@ enum Paster {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         // Ask clipboard managers not to record this temporary entry.
-        pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        if !keep {
+            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        }
         let ours = pasteboard.changeCount
 
         pressCommandV()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            guard pasteboard.changeCount == ours else { return }
+            guard !keep, pasteboard.changeCount == ours else { return }
             pasteboard.clearContents()
             if !saved.isEmpty { pasteboard.writeObjects(saved) }
         }

@@ -240,11 +240,9 @@ struct CardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "text.cursor").font(.system(size: 11.5, weight: .semibold))
-                Text("No text field selected").font(.system(size: 12.5, weight: .semibold))
-            }
-            .foregroundStyle(.white.opacity(0.5))
+            Text("No text field selected")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.5))
             .frame(height: 16)
             .padding(.bottom, 8)
 
@@ -274,7 +272,9 @@ struct CardView: View {
     }
 }
 
-/// A capsule button: Liquid Glass on macOS 26, a plain capsule before that.
+/// A capsule button drawn by hand: system buttons render dimmed in a window
+/// that never becomes active, and the island never does (so the app you're
+/// typing in keeps its cursor).
 struct PillButton: View {
     var title: String
     var symbol: String? = nil
@@ -283,38 +283,49 @@ struct PillButton: View {
     var prominent: Bool
     var action: () -> Void
 
-    private var label: some View {
-        HStack(spacing: 5) {
-            if let symbol { Image(systemName: symbol).font(.system(size: small ? 10 : 11, weight: .semibold)) }
-            Text(title).font(.system(size: small ? 12 : 13, weight: .semibold))
-            if let keyHint {
-                Text(keyHint).font(.system(size: 10.5, weight: .medium)).opacity(0.5)
-            }
-        }
-        .padding(.horizontal, small ? 2 : 4)
-    }
-
     var body: some View {
-        if #available(macOS 26.0, *) {
-            Group {
-                if prominent {
-                    Button(action: action) { label }.buttonStyle(.glassProminent)
-                } else {
-                    Button(action: action) { label }.buttonStyle(.glass)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol { Image(systemName: symbol).font(.system(size: small ? 10 : 11, weight: .semibold)) }
+                Text(title).font(.system(size: small ? 12 : 13, weight: .semibold))
+                if let keyHint {
+                    Text(keyHint).font(.system(size: 10.5, weight: .medium)).opacity(0.45)
                 }
             }
-            .buttonBorderShape(.capsule)
-            .controlSize(small ? .small : .regular)
-        } else {
-            Button(action: action) {
-                label
-                    .padding(.horizontal, small ? 8 : 10)
-                    .padding(.vertical, small ? 4 : 6)
-                    .background(Capsule().fill(prominent ? Color.accentColor : Color.white.opacity(0.14)))
-                    .foregroundStyle(Color.white)
-            }
-            .buttonStyle(.plain)
         }
+        .buttonStyle(PillStyle(prominent: prominent, small: small))
+    }
+}
+
+struct PillStyle: ButtonStyle {
+    var prominent: Bool
+    var small: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        PillBody(configuration: configuration, prominent: prominent, small: small)
+    }
+}
+
+private struct PillBody: View {
+    let configuration: ButtonStyleConfiguration
+    let prominent: Bool
+    let small: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        configuration.label
+            .foregroundStyle(prominent ? Color.black : Color.white)
+            .padding(.horizontal, 12)
+            .frame(height: small ? 24 : 28)
+            .background(
+                Capsule().fill(prominent
+                    ? Color.white.opacity(hovering ? 1 : 0.9)
+                    : Color.white.opacity(hovering ? 0.2 : 0.13))
+            )
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+            .onHover { hovering = $0 }
     }
 }
 
