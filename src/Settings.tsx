@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { call } from "./api";
-import { LANGUAGES, MODEL_MB, type Status } from "./model";
+import { fnConflict, HOTKEYS, keyLabel, LANGUAGES, MODEL_MB, type Hotkey, type Status } from "./model";
 import {
+  AccessibilityIcon,
   CheckIcon,
   ChevronDownIcon,
   ChipIcon,
@@ -17,12 +18,16 @@ type Props = {
   download: number | null;
   onDownload: () => void;
   onLanguage: (code: string) => void;
+  onHotkey: (hotkey: Hotkey) => void;
   onClear: () => void;
 };
 
-export function Settings({ status, count, download, onDownload, onLanguage, onClear }: Props) {
+export function Settings({ status, count, download, onDownload, onLanguage, onHotkey, onClear }: Props) {
   const [confirming, setConfirming] = useState(false);
   const mic = status.microphone;
+  const key = keyLabel(status.hotkey);
+  const conflict = fnConflict(status);
+  const about = HOTKEYS.find((k) => k.id === status.hotkey)?.about ?? "";
 
   return (
     <div className="narrow">
@@ -46,15 +51,40 @@ export function Settings({ status, count, download, onDownload, onLanguage, onCl
       </Group>
 
       <Group title="Shortcuts">
+        <Row Icon={KeyboardIcon} title="Talk key" body={about}>
+          <div className="segmented" role="radiogroup" aria-label="Talk key">
+            {HOTKEYS.map((k) => (
+              <button
+                key={k.id}
+                role="radio"
+                aria-checked={status.hotkey === k.id}
+                className={status.hotkey === k.id ? "on" : undefined}
+                onClick={() => onHotkey(k.id)}
+              >
+                {k.key}
+              </button>
+            ))}
+          </div>
+        </Row>
+        {conflict && (
+          <div className="srow-callout" role="note">
+            <p>
+              <strong>{conflict}</strong> In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”.
+            </p>
+            <button className="btn" onClick={() => call("open_keyboard_settings")}>
+              Open Keyboard Settings
+            </button>
+          </div>
+        )}
         <Row title="Talk" body="Hold, speak, let go. Your words appear at the cursor.">
           <span className="keys">
-            <kbd>B</kbd>
+            <kbd>{key}</kbd>
           </span>
         </Row>
-        <Row title="Hands-free" body="Double-tap to keep talking without holding. Tap B again to finish.">
+        <Row title="Hands-free" body={`Double-tap to keep talking without holding. Tap ${key} again to finish.`}>
           <span className="keys">
-            <kbd>B</kbd>
-            <kbd>B</kbd>
+            <kbd>{key}</kbd>
+            <kbd>{key}</kbd>
           </span>
         </Row>
         <Row title="Cancel" body="While Utter is listening. Nothing gets pasted.">
@@ -65,7 +95,7 @@ export function Settings({ status, count, download, onDownload, onLanguage, onCl
       </Group>
 
       <Group title="Permissions">
-        <Row Icon={MicIcon} title="Microphone" body="Utter only listens while you hold B.">
+        <Row Icon={MicIcon} title="Microphone" body={`Utter only listens while you hold ${key}.`}>
           {mic === "allowed" ? (
             <Granted />
           ) : (
@@ -74,7 +104,7 @@ export function Settings({ status, count, download, onDownload, onLanguage, onCl
             </button>
           )}
         </Row>
-        <Row Icon={KeyboardIcon} title="Accessibility" body="Lets the B key work in every app, and lets Utter paste for you.">
+        <Row Icon={AccessibilityIcon} title="Accessibility" body={`Lets ${key} work in every app, and lets Utter paste for you.`}>
           {status.accessibility ? (
             <Granted />
           ) : (

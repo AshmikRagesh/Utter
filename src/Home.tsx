@@ -6,7 +6,10 @@ import {
   dayKey,
   dayLabel,
   duration,
+  fnConflict,
+  keyLabel,
   MODEL_MB,
+  setupNeeded as needsSetup,
   timeLabel,
   TYPING_WPM,
   type Entry,
@@ -18,9 +21,10 @@ import {
   ChipIcon,
   CloseIcon,
   CopyIcon,
+  AccessibilityIcon,
   FlameIcon,
   GaugeIcon,
-  KeyboardIcon,
+  GlobeIcon,
   LockIcon,
   MicIcon,
   SearchIcon,
@@ -41,7 +45,8 @@ const TIP_KEY = "utter.tip.dismissed";
 export function Home({ status, history, download, onDownload, onRemove }: Props) {
   const stats = useMemo(() => computeStats(history), [history]);
   const [tipOpen, setTipOpen] = useState(() => localStorage.getItem(TIP_KEY) !== "1");
-  const setupNeeded = !status.model_downloaded || !status.accessibility || status.microphone !== "allowed";
+  const setupNeeded = needsSetup(status);
+  const talkKey = keyLabel(status.hotkey);
   const name = status.user_name;
   const greeting =
     history.length === 0 && setupNeeded
@@ -64,10 +69,10 @@ export function Home({ status, history, download, onDownload, onRemove }: Props)
             <Setup status={status} download={download} onDownload={onDownload} />
           ) : (
             <Collapse open={tipOpen}>
-              <Tip onClose={closeTip} />
+              <Tip talkKey={talkKey} onClose={closeTip} />
             </Collapse>
           )}
-          <Dictations history={history} onRemove={onRemove} />
+          <Dictations history={history} talkKey={talkKey} onRemove={onRemove} />
         </div>
         <aside className="home-side" aria-label="Your stats">
           <StatsCard stats={stats} />
@@ -101,11 +106,11 @@ function Collapse({ open, children }: { open: boolean; children: ReactNode }) {
   );
 }
 
-function Tip({ onClose }: { onClose: () => void }) {
+function Tip({ talkKey, onClose }: { talkKey: string; onClose: () => void }) {
   return (
     <section className="tip">
       <div className="tip-visual" aria-hidden>
-        <span className="tip-key">B</span>
+        <KeyCap label={talkKey} />
         <span className="tip-wave">
           {Array.from({ length: 7 }, (_, i) => (
             <span key={i} style={{ animationDelay: `${i * 70}ms` }} />
@@ -113,12 +118,12 @@ function Tip({ onClose }: { onClose: () => void }) {
         </span>
       </div>
       <div className="tip-text">
-        <h2>Hold B to talk anywhere</h2>
+        <h2>Hold {talkKey} to talk anywhere</h2>
         <p>Speak, let go, and your words appear wherever your cursor is.</p>
         <ul className="tip-keys">
           <li>
-            <kbd>B</kbd>
-            <kbd>B</kbd>
+            <kbd>{talkKey}</kbd>
+            <kbd>{talkKey}</kbd>
             <span>Double-tap for hands-free</span>
           </li>
           <li>
@@ -134,8 +139,23 @@ function Tip({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** A big keycap: "fn", "B", or a modifier glyph with "right" above it. */
+function KeyCap({ label }: { label: string }) {
+  const [side, glyph] = label.includes(" ") ? label.split(" ") : ["", label];
+  return (
+    <span className={`tip-key${side ? " has-side" : ""}${glyph.length > 1 ? " word" : ""}`}>
+      {side && <small>{side}</small>}
+      {glyph}
+    </span>
+  );
+}
+
+const COUNT_WORDS = ["", "One", "Two", "Three", "Four"];
+
 function Setup({ status, download, onDownload }: { status: Status; download: number | null; onDownload: () => void }) {
   const mic = status.microphone;
+  const talkKey = keyLabel(status.hotkey);
+  const conflict = fnConflict(status);
   const steps = [
     {
       key: "model",
@@ -165,7 +185,7 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
       body:
         mic === "denied"
           ? "Microphone access is off. In System Settings, switch on Utter, then come back."
-          : "So Utter can hear you. It only listens while you hold B.",
+          : `So Utter can hear you. It only listens while you hold ${talkKey}.`,
       action: (
         <button className={`btn${mic === "denied" ? "" : " primary"}`} onClick={() => call("allow_microphone")}>
           {mic === "denied" ? "Open Settings" : "Allow"}
@@ -175,9 +195,9 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
     {
       key: "ax",
       done: status.accessibility,
-      Icon: KeyboardIcon,
+      Icon: AccessibilityIcon,
       title: "Turn on Accessibility",
-      body: "So the B key works in every app and Utter can paste for you. Switch on Utter in the list; if it isn't there, click + and choose it from Applications.",
+      body: `So ${talkKey} works in every app and Utter can paste for you. Switch on Utter in the list; if it isn't there, click + and choose it from Applications.`,
       action: (
         <button className="btn" onClick={() => call("open_accessibility_settings")}>
           Open Settings
@@ -185,20 +205,40 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
       ),
     },
   ];
+  if (status.hotkey === "fn") {
+    steps.push({
+      key: "fn",
+      done: conflict === null,
+      Icon: GlobeIcon,
+      title: "Free up the fn key",
+      body: `${conflict ?? ""} In Keyboard settings, set “Press 🌐 key to” to “Do Nothing”.`,
+      action: (
+        <button className="btn" onClick={() => call("open_keyboard_settings")}>
+          Open Settings
+        </button>
+      ),
+    });
+  }
+  const total = steps.length;
   const done = steps.filter((s) => s.done).length;
   const current = steps.findIndex((s) => !s.done);
+  const lead = total - done === 1 ? "One last step" : `${COUNT_WORDS[total]} quick steps`;
 
   return (
     <section className="setup" aria-label="Setup">
       <div className="setup-head">
         <div>
           <h2>Finish setting up</h2>
-          <p>Three quick steps, then hold B in any app to talk.</p>
+          <p>
+            {lead}, then hold {talkKey} in any app to talk.
+          </p>
         </div>
-        <span className="pill">{done} of 3 done</span>
+        <span className="pill">
+          {done} of {total} done
+        </span>
       </div>
       <div className="setup-meter" aria-hidden>
-        <span style={{ width: `${(done / 3) * 100}%` }} />
+        <span style={{ width: `${(done / total) * 100}%` }} />
       </div>
       <ol className="steps">
         {steps.map((s, i) => (
@@ -219,7 +259,7 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
 /** How many dictations to draw at first; more appear on request. */
 const PAGE_SIZE = 150;
 
-function Dictations({ history, onRemove }: { history: Entry[]; onRemove: (e: Entry) => void }) {
+function Dictations({ history, talkKey, onRemove }: { history: Entry[]; talkKey: string; onRemove: (e: Entry) => void }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const search = useRef<HTMLInputElement>(null);
@@ -276,10 +316,10 @@ function Dictations({ history, onRemove }: { history: Entry[]; onRemove: (e: Ent
       {history.length === 0 ? (
         <div className="empty">
           <div className="empty-art" aria-hidden>
-            <span className="tip-key">B</span>
+            <KeyCap label={talkKey} />
           </div>
           <h3>No dictations yet</h3>
-          <p>Hold B in any app and start talking. Everything you say shows up here, and stays on this Mac.</p>
+          <p>Hold {talkKey} in any app and start talking. Everything you say shows up here, and stays on this Mac.</p>
         </div>
       ) : matches.length === 0 ? (
         <div className="empty small">

@@ -1,6 +1,6 @@
 //! Rust side of the native notch widget (notchkit/, Swift).
 //!
-//! Swift owns the keyboard (hold / double-tap B), the island UI, focus
+//! Swift owns the keyboard (hold / double-tap the talk key), the island UI, focus
 //! detection, pasting and all the wording the user sees. It calls `on_start`
 //! when the mic should open and `on_stop(transcribe)` when it should close.
 //! We send back mic levels, the finished transcript, or a problem code.
@@ -41,6 +41,8 @@ mod ffi {
         pub fn notch_accessibility_granted() -> bool;
         pub fn notch_microphone_status() -> i32;
         pub fn notch_request_microphone();
+        pub fn notch_set_hotkey(name: *const c_char);
+        pub fn notch_fn_usage() -> i32;
     }
 }
 
@@ -118,4 +120,25 @@ pub fn request_microphone() {
     unsafe {
         ffi::notch_request_microphone()
     }
+}
+
+/// Which key starts dictation; `name` is a `Hotkey` id like "fn".
+pub fn set_hotkey(name: &str) {
+    let c = c_string(name);
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::notch_set_hotkey(c.as_ptr())
+    }
+    let _ = c;
+}
+
+/// What macOS itself does when fn (🌐) is pressed alone: 0 nothing,
+/// 1 change input source, 2 emoji & symbols, 3 start dictation, -1 the default.
+pub fn fn_usage() -> i32 {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return ffi::notch_fn_usage();
+    }
+    #[allow(unreachable_code)]
+    0
 }

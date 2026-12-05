@@ -1,6 +1,8 @@
-// Utter icon: a hand-drawn microphone (head, holder, stem, base) in blue ink on a white tile.
+// Utter icon: a hand-drawn microphone speaking (head, holder, stem, base and a sound arc on
+// each side) in blue ink on a white tile.
 // Follows Apple's macOS template: 1024 canvas, 824 square with smoothed corners, 100 margin.
-// Usage: icon <out-dir> <mark> <palette> [name]   marks: stand (Utter), mic, stem, waves, u, wave, cursive.
+// Usage: icon <out-dir> <mark> <palette> [name]
+//   marks: speak (Utter), echo, broadcast, waves, stand, stem, mic, u, wave, cursive.
 // Writes the app icon ([name], default icon-<mark>-<palette>.png), logo.png for the window and tray.png for the menu bar.
 import AppKit
 
@@ -249,6 +251,53 @@ func markWaves() -> CGPath {
     return p
 }
 
+func addStand(_ p: CGMutablePath) {
+    let stem = catmullRom([CGPoint(x: 514, y: 628), CGPoint(x: 513, y: 666), CGPoint(x: 514, y: 700)])
+    let base = catmullRom([CGPoint(x: 452, y: 712), CGPoint(x: 514, y: 709), CGPoint(x: 578, y: 711)])
+    p.addPath(brushStroke(stem, width: 46, seed: 41, lift: 0.0, press: 1))
+    p.addPath(brushStroke(base, width: 44, seed: 53, lift: 0.3, press: 0.92))
+}
+
+/// Sound arcs on both sides of the mic: the pair from markWaves, and optionally a
+/// larger, thinner pair around them (same centre, so they read as one voice).
+func addWaves(_ p: CGMutablePath, outer: Bool) {
+    let left = [CGPoint(x: 322, y: 392), CGPoint(x: 300, y: 450), CGPoint(x: 304, y: 512), CGPoint(x: 330, y: 566)]
+    let far = [CGPoint(x: 284, y: 352), CGPoint(x: 248, y: 412), CGPoint(x: 239, y: 482), CGPoint(x: 250, y: 548), CGPoint(x: 286, y: 606)]
+    let mirror = { (pts: [CGPoint]) in pts.map { CGPoint(x: 1028 - $0.x, y: $0.y) } }
+    p.addPath(brushStroke(catmullRom(left), width: 40, seed: 61, lift: 0.5))
+    p.addPath(brushStroke(catmullRom(mirror(left)), width: 40, seed: 67, lift: 0.5))
+    if outer {
+        p.addPath(brushStroke(catmullRom(far), width: 32, seed: 71, lift: 0.55))
+        p.addPath(brushStroke(catmullRom(mirror(far)), width: 32, seed: 73, lift: 0.55))
+    }
+}
+
+func markSpeak() -> CGPath {
+    // The waves mic on its stand: head, holder, stem, base, and its voice on both sides.
+    let p = CGMutablePath()
+    for part in micParts() { p.addPath(part) }
+    addStand(p)
+    addWaves(p, outer: false)
+    return p
+}
+
+func markEcho() -> CGPath {
+    // The waves mic with its voice carrying further: two arcs on each side.
+    let p = CGMutablePath()
+    for part in micParts() { p.addPath(part) }
+    addWaves(p, outer: true)
+    return p
+}
+
+func markBroadcast() -> CGPath {
+    // Stand and two arcs a side: the fullest version.
+    let p = CGMutablePath()
+    for part in micParts() { p.addPath(part) }
+    addStand(p)
+    addWaves(p, outer: true)
+    return p
+}
+
 func markWave() -> CGPath {
     // A voice, drawn: a single line that swells in the middle.
     var pts: [CGPoint] = []
@@ -286,13 +335,15 @@ let palettes: [String: Palette] = [
 
 /// The mark, 10% larger than drawn, centred in the tile.
 func mark() -> CGPath {
-    let marks: [String: (CGPath, CGFloat)] = [   // drawing, height it is scaled to
-        "mic": (markMic(), 362), "stand": (markStand(), 404), "stem": (markStem(), 404), "waves": (markWaves(), 330),
-        "u": (markU(), 330), "wave": (markWave(), 300), "cursive": (markCursive(), 250),
+    let marks: [String: (CGPath, CGFloat, CGFloat)] = [   // drawing, height and widest width it is scaled to
+        "mic": (markMic(), 362, 999), "stand": (markStand(), 404, 999), "stem": (markStem(), 404, 999),
+        "waves": (markWaves(), 330, 999), "speak": (markSpeak(), 400, 470), "echo": (markEcho(), 330, 480),
+        "broadcast": (markBroadcast(), 400, 480),
+        "u": (markU(), 330, 999), "wave": (markWave(), 300, 999), "cursive": (markCursive(), 250, 999),
     ]
-    let (m, height) = marks[markName]!
+    let (m, height, width) = marks[markName]!
     let box = m.boundingBoxOfPath
-    let k = height / box.height
+    let k = min(height / box.height, width / box.width)
     var t = CGAffineTransform(translationX: 512, y: 512).scaledBy(x: k, y: k).translatedBy(x: -box.midX, y: -box.midY)
     return m.copy(using: &t)!
 }
@@ -355,11 +406,13 @@ do {
 }
 // Menu bar: the mark alone in black, 36 px (18 pt at 2x), used as a template image.
 do {
-    let size: CGFloat = 36, side: CGFloat = 400
+    let size: CGFloat = 36
+    let m = mark(), box = m.boundingBoxOfPath
+    let side = max(box.width, box.height) * 1.02
     let ctx = newContext(Int(size), Int(size))
     ctx.translateBy(x: 0, y: size); ctx.scaleBy(x: size / side, y: -size / side)
-    ctx.translateBy(x: -(512 - side / 2), y: -(508 - side / 2))
-    ctx.addPath(mark()); ctx.setFillColor(rgb(0x000000)); ctx.fillPath()
+    ctx.translateBy(x: -(box.midX - side / 2), y: -(box.midY - side / 2))
+    ctx.addPath(m); ctx.setFillColor(rgb(0x000000)); ctx.fillPath()
     save(ctx.makeImage()!, "tray.png")
 }
 print("ok \(fileName)")

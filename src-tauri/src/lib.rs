@@ -13,7 +13,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// How long B must be held before it counts as "talk" rather than typing a b.
+/// How long the talk key must be held before it counts as "talk" rather
+/// than a tap, a typed "b" or a shortcut.
 const HOLD_MS: i32 = 250;
 /// Below this loudness we assume nobody spoke (and skip Whisper, which
 /// otherwise tends to invent "Thank you." from silence).
@@ -50,16 +51,48 @@ enum Rec {
     Running(audio::Recording),
 }
 
+/// The key that starts dictation. Ids match `Hotkey` in KeyTap.swift.
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Hotkey {
+    #[default]
+    Fn,
+    RightOption,
+    RightCommand,
+    B,
+}
+
+impl Hotkey {
+    fn id(self) -> &'static str {
+        match self {
+            Hotkey::Fn => "fn",
+            Hotkey::RightOption => "right_option",
+            Hotkey::RightCommand => "right_command",
+            Hotkey::B => "b",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Hotkey::Fn => "fn",
+            Hotkey::RightOption => "right ⌥",
+            Hotkey::RightCommand => "right ⌘",
+            Hotkey::B => "B",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
     language: String,
     vocabulary: String,
+    hotkey: Hotkey,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: "en".into(), vocabulary: String::new() }
+        Self { language: "en".into(), vocabulary: String::new(), hotkey: Hotkey::Fn }
     }
 }
 
@@ -69,6 +102,7 @@ struct AppState {
     history: Mutex<Vec<Entry>>,
     language: Mutex<String>,
     vocabulary: Mutex<String>,
+    hotkey: Mutex<Hotkey>,
     model_loading: Mutex<bool>,
     model_name: Mutex<String>,
     user_name: String,
@@ -87,6 +121,9 @@ struct Status {
     accessibility: bool,
     microphone: notch::MicAccess,
     user_name: String,
+    hotkey: Hotkey,
+    /// What macOS does on its own when fn is pressed (see `notch::fn_usage`).
+    fn_usage: i32,
 }
 
 fn app() -> &'static AppHandle {
@@ -286,6 +323,8 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
         user_name: state.user_name.clone(),
+        hotkey: *state.hotkey.lock().unwrap(),
+        fn_usage: notch::fn_usage(),
     }
 }
 
@@ -308,10 +347,30 @@ fn set_vocabulary(app: AppHandle, state: State<AppState>, vocabulary: String) {
     save_settings(&app, &state);
 }
 
+#[tauri::command]
+fn set_hotkey(app: AppHandle, state: State<AppState>, hotkey: Hotkey) {
+    *state.hotkey.lock().unwrap() = hotkey;
+    use_hotkey(&app, hotkey);
+    save_settings(&app, &state);
+}
+
+/// Tells the key listener and the menu bar icon which key to use.
+fn use_hotkey(app: &AppHandle, hotkey: Hotkey) {
+    notch::set_hotkey(hotkey.id());
+    if let Some(tray) = app.tray_by_id("utter") {
+        let _ = tray.set_tooltip(Some(tray_tooltip(hotkey)));
+    }
+}
+
+fn tray_tooltip(hotkey: Hotkey) -> String {
+    format!("Utter: hold {} to talk", hotkey.label())
+}
+
 fn save_settings(app: &AppHandle, state: &AppState) {
     let settings = Settings {
         language: state.language.lock().unwrap().clone(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
+        hotkey: *state.hotkey.lock().unwrap(),
     };
     store::save(app, store::SETTINGS, &settings);
 }
@@ -342,9 +401,17 @@ fn first_name() -> String {
 }
 
 fn open_settings_pane(pane: &str) {
-    let _ = std::process::Command::new("open")
-        .arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
-        .spawn();
+    open_url(&format!("x-apple.systempreferences:com.apple.preference.security?{pane}"));
+}
+
+fn open_url(url: &str) {
+    let _ = std::process::Command::new("open").arg(url).spawn();
+}
+
+/// Where "Press 🌐 key to" lives, so fn can be left to Utter.
+#[tauri::command]
+fn open_keyboard_settings() {
+    open_url("x-apple.systempreferences:com.apple.Keyboard-Settings.extension");
 }
 
 #[tauri::command]
@@ -370,7 +437,7 @@ fn show_main_window(app: &AppHandle) {
 }
 
 /// Menu bar icon: the way back to Utter once its window is closed.
-fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+fn build_tray(app: &tauri::App, hotkey: Hotkey) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::TrayIconBuilder;
 
@@ -379,7 +446,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit Utter", true, Some("CmdOrCtrl+Q"))?;
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
     let mut tray = TrayIconBuilder::with_id("utter")
-        .tooltip("Utter: hold B to dictate")
+        .tooltip(tray_tooltip(hotkey))
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -389,7 +456,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         });
     // The mark alone, black on clear: macOS tints it to match the menu bar.
     match tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")) {
-        Ok(icon) => tray = tray.icon(icon).icon_as_template(true),
+        Ok(icon) => tray = tray.icon_templated(icon),
         Err(_) => {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
@@ -404,7 +471,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        // Closing the window hides it; Utter keeps listening for B.
+        // Closing the window hides it; Utter keeps listening for the talk key.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -417,6 +484,7 @@ pub fn run() {
             history: Mutex::new(Vec::new()),
             language: Mutex::new("en".into()),
             vocabulary: Mutex::new(String::new()),
+            hotkey: Mutex::new(Hotkey::Fn),
             model_loading: Mutex::new(false),
             model_name: Mutex::new(String::new()),
             user_name: first_name(),
@@ -433,12 +501,15 @@ pub fn run() {
                 if let Some(settings) = store::load::<Settings>(app.handle(), store::SETTINGS) {
                     *state.language.lock().unwrap() = settings.language;
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
+                    *state.hotkey.lock().unwrap() = settings.hotkey;
                 }
             }
+            let hotkey = *app.state::<AppState>().hotkey.lock().unwrap();
             #[cfg(target_os = "macos")]
             notch::setup(on_start, on_stop, HOLD_MS);
+            notch::set_hotkey(hotkey.id());
             load_model_in_background(app.handle());
-            build_tray(app)?;
+            build_tray(app, hotkey)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -446,9 +517,11 @@ pub fn run() {
             download_model,
             set_language,
             set_vocabulary,
+            set_hotkey,
             delete_entry,
             clear_history,
             open_accessibility_settings,
+            open_keyboard_settings,
             allow_microphone
         ])
         .build(tauri::generate_context!())

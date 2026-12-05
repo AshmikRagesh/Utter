@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call, on } from "./api";
-import type { Entry, Phase, Status } from "./model";
+import { fnConflict, keyLabel, setupNeeded, type Entry, type Hotkey, type Phase, type Status } from "./model";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
@@ -75,7 +75,8 @@ export default function App() {
     };
   }, [refresh, showToast]);
 
-  const needsPermission = !!status && (!status.accessibility || status.microphone !== "allowed");
+  const needsPermission =
+    !!status && (!status.accessibility || status.microphone !== "allowed" || fnConflict(status) !== null);
   useEffect(() => {
     if (!needsPermission) return;
     const id = setInterval(refresh, 1500);
@@ -153,6 +154,11 @@ export default function App() {
     call("set_language", { language });
   };
 
+  const setHotkey = (hotkey: Hotkey) => {
+    setStatus((s) => s && { ...s, hotkey });
+    call("set_hotkey", { hotkey });
+  };
+
   const setVocabulary = (vocabulary: string) => {
     setStatus((s) => s && { ...s, vocabulary });
     call("set_vocabulary", { vocabulary });
@@ -206,6 +212,7 @@ export default function App() {
                   download={download}
                   onDownload={startDownload}
                   onLanguage={setLanguage}
+                  onHotkey={setHotkey}
                   onClear={clearHistory}
                 />
               )}
@@ -232,11 +239,11 @@ export default function App() {
 }
 
 function StatusCard({ status, phase }: { status: Status; phase: Phase }) {
-  const setupNeeded = !status.model_downloaded || !status.accessibility || status.microphone !== "allowed";
+  const needsSetup = setupNeeded(status);
   let tone: string;
   let title: string;
   let hint: ReactNode;
-  if (setupNeeded) {
+  if (needsSetup) {
     tone = "warn";
     title = "Finish setting up";
     hint = "A few quick steps on Home.";
@@ -257,7 +264,7 @@ function StatusCard({ status, phase }: { status: Status; phase: Phase }) {
     title = "Ready";
     hint = (
       <>
-        Hold <kbd>B</kbd> in any app to talk.
+        Hold <kbd>{keyLabel(status.hotkey)}</kbd> in any app to talk.
       </>
     );
   }

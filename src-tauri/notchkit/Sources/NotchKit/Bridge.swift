@@ -103,3 +103,21 @@ enum Microphone {
         }
     }
 }
+
+/// Which key to listen to: "fn", "right_option", "right_command" or "b".
+@_cdecl("notch_set_hotkey")
+public func notch_set_hotkey(_ name: UnsafePointer<CChar>?) {
+    let key = name.flatMap { Hotkey(rawValue: String(cString: $0)) } ?? .fn
+    DispatchQueue.main.async { KeyTap.shared.use(key) }
+}
+
+/// What macOS does when fn (🌐) is pressed alone, from Keyboard settings:
+/// 0 nothing, 1 change input source, 2 emoji & symbols, 3 start dictation,
+/// -1 never set (the system default, which does something).
+@_cdecl("notch_fn_usage")
+public func notch_fn_usage() -> Int32 {
+    let domain = "com.apple.HIToolbox" as CFString
+    CFPreferencesAppSynchronize(domain)
+    guard let value = CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? NSNumber else { return -1 }
+    return value.int32Value
+}

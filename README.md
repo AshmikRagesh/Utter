@@ -1,6 +1,6 @@
 # Utter
 
-Free, private voice dictation for the Mac. Hold **B**, speak, let go, and your
+Free, private voice dictation for the Mac. Hold **fn**, speak, let go, and your
 words appear wherever your cursor is. Speech recognition runs entirely on your
 computer with [whisper.cpp](https://github.com/ggerganov/whisper.cpp), so
 nothing you say leaves your machine.
@@ -9,11 +9,16 @@ nothing you say leaves your machine.
 
 | Do this | What happens |
 | --- | --- |
-| Hold **B**, speak, release | An island grows out of the notch while you talk, then your words are pasted at the cursor |
-| Double-tap **B** | Hands-free: keep talking without holding anything, tap **B** again to finish |
-| Type normally | A "b" pressed while typing (another key in the last 0.6 s) is just a "b" |
+| Hold **fn**, speak, release | An island grows out of the notch while you talk, then your words are pasted at the cursor |
+| Double-tap **fn** | Hands-free: keep talking without holding anything, tap **fn** again to finish |
+| **fn** with another key (fn + ←) | A normal shortcut; Utter stays out of the way |
 | **Esc** while talking | Cancels, nothing is pasted |
 | No text field selected | A card shows what you said, with **Copy** and **Dismiss** |
+
+The talk key is **fn** unless you pick another in Settings: right ⌥, right ⌘ or B. Modifier keys
+are never swallowed, so their shortcuts keep working. With B, a "b" pressed while typing (another
+key in the last 0.6 s) is just a "b". macOS gives fn its own job ("Press 🌐 key to" in Keyboard
+settings); until that is set to "Do Nothing", the setup checklist and Settings say so and link there.
 
 Utter lives in the menu bar. Closing its window keeps it running; quit from the
 menu bar icon.
@@ -22,9 +27,10 @@ The Utter window has three pages:
 
 - **Home**: everything you've dictated, grouped by day, searchable (⌘F), with copy and delete (undo
   for 5 seconds). On the right: words dictated, speaking pace, day streak and the last 7 days.
-  Until setup is done, a checklist (model, microphone, Accessibility) takes the place of the tip.
+  Until setup is done, a checklist (model, microphone, Accessibility, freeing up fn) takes the place
+  of the tip.
 - **Dictionary**: names, brands and jargon Utter should spell right.
-- **Settings**: language, shortcuts, permissions, the speech model, clearing history.
+- **Settings**: language, the talk key, permissions, the speech model, clearing history.
 
 ⌘1, ⌘2 and ⌘3 switch pages. Dictations and settings are saved in
 `~/Library/Application Support/app.utter.desktop/` (`history.json`, `settings.json`) and never
@@ -33,7 +39,7 @@ leave the Mac.
 ## How it works
 
 ```
-B key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the GPU (Rust, whisper-rs/Metal)
+talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the GPU (Rust, whisper-rs/Metal)
         │                                                        │
         └─ notch island UI (SwiftUI) ◀── level / text / problem ─┘──▶ paste (clipboard + ⌘V, restored after)
 ```
@@ -98,16 +104,17 @@ cd src-tauri && cargo run --release --example transcribe -- \
 
 ### App icon
 
-`design/icon.swift` draws Utter's mark (a microphone, four brush strokes in blue ink on a white
-tile) in Core Graphics and writes all three uses of it from one drawing: the app icon, the window
-logo (`src/assets/logo.png`) and the menu bar mark (`src-tauri/icons/tray.png`, a template image).
+`design/icon.swift` draws Utter's mark (a microphone on a stand with a sound arc on each side, six
+brush strokes in blue ink on a white tile) in Core Graphics and writes all three uses of it from one
+drawing: the app icon, the window logo (`src/assets/logo.png`) and the menu bar mark
+(`src-tauri/icons/tray.png`, a template image).
 The icon follows Apple's macOS template: 1024 px canvas, 824 px square with smoothed corners, 100 px
 margin. macOS 26 shrinks icons that don't fill that shape onto a gray tile. Other colors are in
 `design/alternates/`. To change it:
 
 ```bash
 swiftc design/icon.swift -o /tmp/utter-icon && mkdir -p /tmp/utter-out
-/tmp/utter-icon /tmp/utter-out stand white icon.png     # palettes: white, cobalt, paper, tangerine, lilac, night
+/tmp/utter-icon /tmp/utter-out speak white icon.png     # palettes: white, cobalt, paper, tangerine, lilac, night
 cp /tmp/utter-out/icon.png design/icon-1024.png && cp /tmp/utter-out/logo.png src/assets/logo.png
 cp /tmp/utter-out/tray.png src-tauri/icons/tray.png
 npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/icons/ios src-tauri/icons/64x64.png
@@ -134,7 +141,7 @@ npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/
 
 - **Microphone**: asked at first launch. The settings window and the island explain how to turn it on if
   it's off.
-- **Accessibility**: needed for the B key and pasting. The settings window has a button that opens the
+- **Accessibility**: needed for the talk key and pasting. The settings window has a button that opens the
   right page in System Settings.
 
 ## Next steps

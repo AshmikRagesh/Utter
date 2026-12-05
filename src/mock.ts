@@ -45,6 +45,8 @@ let status: Status = {
   accessibility: !params.has("setup"),
   microphone: params.has("setup") ? "not_asked" : "allowed",
   user_name: "Alex",
+  hotkey: "fn",
+  fn_usage: params.has("setup") || params.has("fn") ? -1 : 0,
 };
 
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
@@ -74,6 +76,12 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       return;
     case "clear_history":
       status = { ...status, history: [] };
+      return;
+    case "set_hotkey":
+      status = { ...status, hotkey: args?.hotkey as Status["hotkey"] };
+      return;
+    case "open_keyboard_settings":
+      status = { ...status, fn_usage: 0 };
       return;
     case "allow_microphone":
       status = { ...status, microphone: "allowed" };

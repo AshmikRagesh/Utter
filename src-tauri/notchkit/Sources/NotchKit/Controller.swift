@@ -40,8 +40,12 @@ struct Note: Equatable {
 }
 
 extension Note {
-    static let handsFreeHint = Note(text: "Double-tap B to talk hands-free", tone: .hint)
-    static let handsFreeOn = Note(text: "Hands-free on. Tap B when you're done.", symbol: "lock.fill", tone: .hint)
+    static var handsFreeHint: Note {
+        Note(text: "Double-tap \(KeyTap.shared.hotkey.label) to talk hands-free", tone: .hint)
+    }
+    static var handsFreeOn: Note {
+        Note(text: "Hands-free on. Tap \(KeyTap.shared.hotkey.label) when you're done.", symbol: "lock.fill", tone: .hint)
+    }
     static let cantHear = Note(text: "Can't hear you. Check your mic.", symbol: "mic.slash.fill", tone: .warning)
     static let nothingHeard = Note(text: "Didn't catch that. Try again.", symbol: "waveform.slash", tone: .warning)
     static let modelLoading = Note(text: "Getting ready. Try again in a few seconds.", symbol: "hourglass")
@@ -252,7 +256,7 @@ final class Controller: ObservableObject {
 
     // MARK: driven by the keyboard
 
-    /// B went down while not typing: open the mic quietly, show nothing yet.
+    /// The talk key went down: open the mic quietly, show nothing yet.
     func arm() {
         guard !armed, phase != .listening, phase != .writing else { return }
         armed = true
@@ -266,7 +270,7 @@ final class Controller: ObservableObject {
         }
     }
 
-    /// It was just a "b": close the mic and throw the audio away.
+    /// It was a tap, a typed "b" or a shortcut: close the mic and throw the audio away.
     func disarm() {
         guard armed, phase != .listening else { return }
         armed = false
@@ -410,8 +414,8 @@ final class Controller: ObservableObject {
             armed = false
             show(note)
         } else if armed {
-            // B is down but might still turn out to be a typed "b"; only
-            // explain the problem if it becomes a hold.
+            // The key is down but might still turn out to be a tap or a
+            // shortcut; only explain the problem if it becomes a hold.
             pendingProblem = note
         } else {
             log("problem while idle: \(problem)")

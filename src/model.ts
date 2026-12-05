@@ -21,7 +21,52 @@ export type Status = {
   accessibility: boolean;
   microphone: "not_asked" | "denied" | "allowed";
   user_name: string;
+  hotkey: Hotkey;
+  /** macOS's own "Press 🌐 key to" setting: 0 do nothing, 1 input source, 2 emoji, 3 dictation, -1 default. */
+  fn_usage: number;
 };
+
+/** The key you hold to talk. Ids match `Hotkey` in lib.rs. */
+export type Hotkey = "fn" | "right_option" | "right_command" | "b";
+
+export const HOTKEYS: { id: Hotkey; key: string; about: string }[] = [
+  { id: "fn", key: "fn", about: "Bottom left on Mac keyboards. It never types anything, so it's the easiest to hold." },
+  { id: "right_option", key: "right ⌥", about: "Right of the space bar. Shortcuts and accents with ⌥ still work." },
+  { id: "right_command", key: "right ⌘", about: "Right of the space bar. Shortcuts like ⌘C still work." },
+  { id: "b", key: "B", about: "Hold B to talk. A quick tap still types a b." },
+];
+
+/** How the talk key is written on screen: "fn", "right ⌥", "B". */
+export function keyLabel(hotkey: Hotkey): string {
+  return HOTKEYS.find((k) => k.id === hotkey)?.key ?? "fn";
+}
+
+/** What macOS also does when fn is pressed, or null if fn is free (or not the talk key). */
+export function fnConflict(status: Status): string | null {
+  if (status.hotkey !== "fn") return null;
+  switch (status.fn_usage) {
+    case 0:
+      return null;
+    case 1:
+      return "macOS also switches your input language when you press fn.";
+    case 2:
+      return "macOS also opens the emoji picker when you press fn.";
+    case 3:
+      return "macOS also starts its own Dictation when you press fn.";
+    default:
+      return "macOS may also open emoji or switch languages when you press fn.";
+  }
+}
+
+/** Anything left before dictation works smoothly. */
+export function setupNeeded(status: Status): boolean {
+  return (
+    !status.model_downloaded ||
+    !status.accessibility ||
+    status.microphone !== "allowed" ||
+    fnConflict(status) !== null
+  );
+}
 
 export const MODEL_MB = 574;
 

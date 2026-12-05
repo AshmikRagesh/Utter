@@ -81,6 +81,7 @@ button {
 }
 
 kbd {
+  white-space: nowrap;
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 600;
@@ -629,6 +630,32 @@ kbd {
   animation: key-hold 3.2s var(--ease) infinite;
 }
 
+/* "fn" and other words sit a little smaller than a single letter. */
+.tip-key.word {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+/* Right ⌥ / ⌘: the glyph, with "right" small above it like a real keycap. */
+.tip-key.has-side {
+  width: auto;
+  min-width: 58px;
+  padding: 0 12px;
+  grid-template-rows: auto auto;
+  align-content: center;
+  row-gap: 1px;
+  line-height: 1;
+  font-size: 22px;
+}
+
+.tip-key small {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
 .tip-wave {
   display: flex;
   align-items: center;
@@ -1099,6 +1126,16 @@ kbd {
   font-size: 21px;
 }
 
+.empty-art .tip-key.word {
+  font-size: 18px;
+}
+
+.empty-art .tip-key.has-side {
+  width: auto;
+  min-width: 52px;
+  font-size: 20px;
+}
+
 .empty-art.icon {
   width: 48px;
   height: 48px;
@@ -1556,6 +1593,79 @@ kbd {
   gap: 4px;
 }
 
+/* Talk key picker. */
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+}
+
+.segmented button {
+  border: 0;
+  background: none;
+  height: 26px;
+  min-width: 40px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink-3);
+  transition:
+    color 0.15s,
+    background 0.15s,
+    box-shadow 0.15s;
+}
+
+.segmented button:hover {
+  color: var(--ink-2);
+}
+
+.segmented button.on {
+  color: var(--ink);
+  background: linear-gradient(180deg, #34373d, #2a2c31);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.segmented button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* fn also does something in macOS: say what, and where to change it. */
+.srow-callout {
+  margin: -4px 16px 14px 62px;
+  padding: 10px 10px 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 10px;
+  background: rgba(255, 179, 64, 0.08);
+  border: 1px solid rgba(255, 179, 64, 0.2);
+  animation: fade-in 0.2s;
+}
+
+.srow-callout p {
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.srow-callout strong {
+  font-weight: 600;
+  color: #ffd29a;
+}
+
+.srow-callout .btn {
+  flex: none;
+}
+
 .granted {
   display: inline-flex;
   align-items: center;
@@ -1649,4 +1759,8 @@ kbd {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.srow-callout + .srow {
+  border-top: 1px solid var(--line);
 }
