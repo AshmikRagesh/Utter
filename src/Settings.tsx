@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
 import {
-  DEFAULT_SHORTCUTS,
   fnConflict,
   handsFreeLabel,
   keyLabel,
@@ -181,6 +180,41 @@ function problemWith(slot: Slot, got: Recorded, shortcuts: Shortcuts): string | 
   return null;
 }
 
+type Option = { shortcut: Shortcut | null; name: string };
+
+const key = (code: number, label: string, mods = 0): Shortcut => ({ code, mods, label });
+const FN = key(63, "fn");
+const RIGHT_OPTION = key(61, "right ⌥");
+const RIGHT_COMMAND = key(54, "right ⌘");
+
+/** The choices offered for each action. "Other…" records anything else. */
+function optionsFor(slot: Slot, shortcuts: Shortcuts): Option[] {
+  const talk = shortcuts.talk;
+  switch (slot) {
+    case "talk":
+      return [
+        { shortcut: FN, name: "fn (🌐)" },
+        { shortcut: RIGHT_OPTION, name: "Right Option ⌥" },
+        { shortcut: RIGHT_COMMAND, name: "Right Command ⌘" },
+        { shortcut: key(11, "B"), name: "B (a quick tap still types b)" },
+      ];
+    case "hands_free":
+      return [
+        { shortcut: null, name: `Double-tap ${talk.label}` },
+        ...[
+          { shortcut: FN, name: "Tap fn (🌐)" },
+          { shortcut: RIGHT_OPTION, name: "Tap right Option ⌥" },
+          { shortcut: RIGHT_COMMAND, name: "Tap right Command ⌘" },
+        ].filter((o) => !sameShortcut(o.shortcut, talk)),
+      ];
+    case "cancel":
+      return [
+        { shortcut: key(53, "Esc"), name: "Esc" },
+        { shortcut: key(47, "⌘.", 0x100000), name: "⌘ . (Command-period)" },
+      ];
+  }
+}
+
 function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Shortcuts) => void }) {
   const shortcuts = status.shortcuts;
   const [recording, setRecording] = useState<Slot | null>(null);
@@ -202,11 +236,15 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
     };
   }, []);
 
+  /** Use a shortcut for an action. A talk key that was the hands-free key frees it: double-tap again. */
+  const choose = (slot: Slot, shortcut: Shortcut | null) => {
+    setProblem(null);
+    const next = { ...shortcuts, [slot]: shortcut };
+    if (slot === "talk" && sameShortcut(shortcut, shortcuts.hands_free)) next.hands_free = null;
+    onChange(next);
+  };
+
   const record = async (slot: Slot) => {
-    if (recordingRef.current === slot) {
-      stop();
-      return;
-    }
     recordingRef.current = slot;
     setRecording(slot);
     setProblem(null);
@@ -221,25 +259,19 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
       return;
     }
     const { code, mods, label } = got;
-    onChange({ ...shortcuts, [slot]: { code, mods, label } });
+    choose(slot, { code, mods, label });
   };
 
-  const reset = (slot: Slot) => {
-    stop();
-    setProblem(null);
-    onChange({ ...shortcuts, [slot]: DEFAULT_SHORTCUTS[slot] });
-  };
-
-  const field = (slot: Slot, placeholder?: string) => (
-    <ShortcutField
-      value={shortcuts[slot]}
-      placeholder={placeholder}
-      recording={recording === slot}
-      changed={!sameShortcut(shortcuts[slot], DEFAULT_SHORTCUTS[slot]) && shortcuts[slot] !== DEFAULT_SHORTCUTS[slot]}
-      disabled={!status.accessibility}
+  const picker = (slot: Slot) => (
+    <ShortcutPicker
       name={SLOT_NAMES[slot]}
+      value={shortcuts[slot]}
+      options={optionsFor(slot, shortcuts)}
+      recording={recording === slot}
+      canRecord={status.accessibility}
+      onChoose={(s) => choose(slot, s)}
       onRecord={() => record(slot)}
-      onReset={() => reset(slot)}
+      onStop={stop}
     />
   );
   const problemFor = (slot: Slot) =>
@@ -249,10 +281,11 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
       </p>
     );
 
+  const hf = shortcuts.hands_free;
   return (
     <Group title="Shortcuts">
       <Row Icon={KeyboardIcon} title="Talk" body="Hold it, speak, let go. Your words appear at the cursor.">
-        {field("talk")}
+        {picker("talk")}
       </Row>
       {problemFor("talk")}
       {conflict && (
@@ -269,62 +302,65 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
         Icon={HandsFreeIcon}
         title="Hands-free"
         body={
-          shortcuts.hands_free
-            ? `${handsFreeLabel(shortcuts)} to talk without holding anything. ${handsFreeLabel(shortcuts).split(" ")[0]} it again to finish.`
-            : `Double-tap ${talk} to talk without holding anything. Tap ${talk} again to finish.`
+          hf
+            ? `${handsFreeLabel(shortcuts)} to keep talking without holding anything. ${handsFreeLabel(shortcuts).split(" ")[0]} it again to finish.`
+            : `Double-tap ${talk} to keep talking without holding anything. Tap ${talk} again to finish.`
         }
       >
-        {field("hands_free", `${talk} ${talk}`)}
+        {picker("hands_free")}
       </Row>
       {problemFor("hands_free")}
       <Row Icon={CancelIcon} title="Cancel" body="Stops Utter while it's listening. Nothing gets pasted.">
-        {field("cancel")}
+        {picker("cancel")}
       </Row>
       {problemFor("cancel")}
-      <p className="srow-foot">
-        {status.accessibility
-          ? "Click a shortcut, then press the key or keys you want. A modifier like right ⌥ works on its own. Esc stops."
-          : "Turn on Accessibility below to change shortcuts."}
-      </p>
     </Group>
   );
 }
 
-/** Shows a shortcut as keycaps; click to record a new one. */
-function ShortcutField(props: {
-  value: Shortcut | null;
-  placeholder?: string;
-  recording: boolean;
-  changed: boolean;
-  disabled: boolean;
+const OTHER = "other";
+
+/** A dropdown of suggested keys, plus "Other…" to press any key or combination. */
+function ShortcutPicker(props: {
   name: string;
+  value: Shortcut | null;
+  options: Option[];
+  recording: boolean;
+  canRecord: boolean;
+  onChoose: (s: Shortcut | null) => void;
   onRecord: () => void;
-  onReset: () => void;
+  onStop: () => void;
 }) {
-  const { value, placeholder, recording, changed, disabled, name, onRecord, onReset } = props;
-  const shown = value?.label ?? placeholder ?? "";
-  return (
-    <span className="shortcut-field">
-      {changed && !recording && (
-        <button className="link-btn" onClick={onReset} aria-label={`Reset ${name} shortcut`}>
-          Reset
-        </button>
-      )}
-      <button
-        className={`shortcut${recording ? " recording" : ""}${value ? "" : " placeholder"}`}
-        onClick={onRecord}
-        disabled={disabled}
-        aria-label={recording ? `Recording ${name} shortcut. Press keys, or Esc to stop.` : `${name} shortcut: ${value ? shown : `double-tap ${placeholder?.split(" ")[0]}`}. Click to change.`}
-      >
-        {recording ? (
-          <span className="shortcut-wait">Press keys…</span>
-        ) : value ? (
-          <kbd>{shown}</kbd>
-        ) : (
-          shown.split(" ").map((k, i) => <kbd key={i}>{k}</kbd>)
-        )}
+  const { name, value, options, recording, canRecord, onChoose, onRecord, onStop } = props;
+  if (recording) {
+    return (
+      <button className="key-record" onClick={onStop} aria-label={`Press the keys for ${name}, or Esc to stop`}>
+        <span>Press a key… (Esc to stop)</span>
       </button>
-    </span>
+    );
+  }
+  let index = options.findIndex((o) => (o.shortcut === null ? value === null : sameShortcut(o.shortcut, value)));
+  // A key recorded earlier that isn't one of the suggestions: list it first.
+  const all = index === -1 && value ? [{ shortcut: value, name: value.label }, ...options] : options;
+  if (index === -1) index = 0;
+  return (
+    <label className="select">
+      <select
+        aria-label={`${name} shortcut`}
+        value={String(index)}
+        onChange={(e) => (e.target.value === OTHER ? onRecord() : onChoose(all[Number(e.target.value)].shortcut))}
+      >
+        {all.map((o, i) => (
+          <option key={i} value={i}>
+            {o.name}
+          </option>
+        ))}
+        <option value={OTHER} disabled={!canRecord}>
+          {canRecord ? "Other… (press any key)" : "Other… (turn on Accessibility first)"}
+        </option>
+      </select>
+      <ChevronDownIcon size={14} />
+    </label>
   );
 }
 

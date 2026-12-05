@@ -182,18 +182,6 @@ kbd {
   color: var(--ink);
 }
 
-.nav-item .shortcut {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--ink-4);
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.nav-item:hover .shortcut {
-  opacity: 1;
-}
-
 .attention {
   width: 7px;
   height: 7px;
@@ -1593,62 +1581,30 @@ kbd {
   gap: 4px;
 }
 
-/* A shortcut you can click to record a new one. */
-.shortcut-field {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.shortcut {
+/* Waiting for the user to press a new shortcut. */
+.key-record {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-width: 96px;
-  height: 32px;
-  padding: 0 5px;
+  min-width: 210px;
+  height: 34px;
+  padding: 0 12px;
   border-radius: 9px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid var(--line);
-  transition:
-    border-color 0.15s,
-    background 0.15s,
-    box-shadow 0.15s;
-}
-
-.shortcut:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(0, 0, 0, 0.36);
-}
-
-.shortcut:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
-.shortcut:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-/* Double-tap (no key of its own) reads as a suggestion, not a binding. */
-.shortcut.placeholder kbd {
-  color: var(--ink-2);
-}
-
-.shortcut.recording {
-  border-color: var(--accent);
+  border: 1px solid var(--accent);
   background: rgba(100, 210, 255, 0.08);
   box-shadow: 0 0 0 3px rgba(100, 210, 255, 0.14);
-}
-
-.shortcut-wait {
-  padding: 0 8px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--accent);
+}
+
+.key-record span {
   animation: breathe 1.4s ease-in-out infinite;
+}
+
+.key-record:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .link-btn {

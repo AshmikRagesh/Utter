@@ -178,7 +178,7 @@ export default function App() {
           <span>Utter</span>
         </div>
         <ul className="nav">
-          {NAV.map(({ id, label, Icon, key }) => (
+          {NAV.map(({ id, label, Icon }) => (
             <li key={id}>
               <button
                 className={`nav-item${page === id ? " active" : ""}`}
@@ -188,7 +188,6 @@ export default function App() {
                 <Icon size={17} />
                 <span>{label}</span>
                 {id === "settings" && needsPermission && <span className="attention" aria-label="Needs attention" />}
-                <span className="shortcut">⌘{key}</span>
               </button>
             </li>
           ))}
