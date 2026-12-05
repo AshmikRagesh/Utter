@@ -98,19 +98,20 @@ cd src-tauri && cargo run --release --example transcribe -- \
 
 ### App icon
 
-`design/icon.swift` draws the icon (a microphone held by a U, on the Aurora gradient) in Core Graphics,
-following Apple's macOS template: 1024 px canvas, 824 px rounded square with continuous corners, 100 px
-margin. Icons that don't fill that shape get shrunk onto a gray tile in macOS 26. It also draws the
-menu bar mark (`src-tauri/icons/tray.png`, a template image). `design/icon-1024-sunset.png` is the
-alternative color. To change the icon:
+`design/icon.swift` draws Utter's mark (a microphone, four brush strokes in blue ink on a white
+tile) in Core Graphics and writes all three uses of it from one drawing: the app icon, the window
+logo (`src/assets/logo.png`) and the menu bar mark (`src-tauri/icons/tray.png`, a template image).
+The icon follows Apple's macOS template: 1024 px canvas, 824 px square with smoothed corners, 100 px
+margin. macOS 26 shrinks icons that don't fill that shape onto a gray tile. Other colors are in
+`design/alternates/`. To change it:
 
 ```bash
-cd design && swiftc icon.swift -o /tmp/utter-icon && /tmp/utter-icon . aurora   # or sunset
-mv icon-aurora.png icon-1024.png && cp tray@2x.png ../src-tauri/icons/tray.png && cd ..
+swiftc design/icon.swift -o /tmp/utter-icon && mkdir -p /tmp/utter-out
+/tmp/utter-icon /tmp/utter-out stand white icon.png     # palettes: white, cobalt, paper, tangerine, lilac, night
+cp /tmp/utter-out/icon.png design/icon-1024.png && cp /tmp/utter-out/logo.png src/assets/logo.png
+cp /tmp/utter-out/tray.png src-tauri/icons/tray.png
 npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/icons/ios src-tauri/icons/64x64.png
 ```
-
-The window's logo (`Logo` in `src/icons.tsx`) is the same drawing in SVG.
 
 ### Build notes
 
