@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, on } from "./api";
-import { fnConflict, keyLabel, setupNeeded, type Entry, type Shortcuts, type Phase, type Status } from "./model";
+import { fnConflict, setupNeeded, type Entry, type Shortcuts, type Status } from "./model";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
@@ -28,7 +28,6 @@ const UNDO_MS = 5000;
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [history, setHistory] = useState<Entry[]>([]);
-  const [phase, setPhase] = useState<Phase>("idle");
   const [page, setPage] = useState<Page>("home");
   const [download, setDownload] = useState<number | null>(null);
   const [formatDownload, setFormatDownload] = useState<number | null>(null);
@@ -46,7 +45,6 @@ export default function App() {
     const s = await call<Status>("get_status");
     setStatus(s);
     setHistory(s.history);
-    setPhase(s.phase);
   }, []);
 
   const showToast = useCallback((t: Omit<Toast, "id">) => setToast({ ...t, id: Date.now() }), []);
@@ -60,7 +58,6 @@ export default function App() {
   useEffect(() => {
     refresh();
     const unlisten = [
-      on<Phase>("phase", setPhase),
       on<Entry>("transcript", (entry) => setHistory((h) => [entry, ...h])),
       on<{ downloaded: number; total: number }>("download-progress", (p) =>
         setDownload(p.total ? p.downloaded / p.total : 0),
@@ -214,7 +211,7 @@ export default function App() {
             </li>
           ))}
         </ul>
-        <div className="sidebar-foot">{status && <StatusCard status={status} phase={phase} />}</div>
+        <div className="sidebar-foot">{status && <StatusCard status={status} />}</div>
       </nav>
 
       <main className="panel">
@@ -262,51 +259,18 @@ export default function App() {
   );
 }
 
-function StatusCard({ status, phase }: { status: Status; phase: Phase }) {
-  const needsSetup = setupNeeded(status);
-  let tone: string;
-  let title: string;
-  let hint: ReactNode;
-  if (needsSetup) {
-    tone = "warn";
-    title = "Finish setting up";
-    hint = "A few quick steps on Home.";
-  } else if (!status.model_ready) {
-    tone = "loading";
-    title = "Getting ready…";
-    hint = "Loading the speech model.";
-  } else if (phase === "recording") {
-    tone = "live";
-    title = "Listening";
-    hint = "Speak naturally.";
-  } else if (phase === "transcribing") {
-    tone = "think";
-    title = "Writing…";
-    hint = "Turning speech into text.";
-  } else {
-    tone = "ready";
-    title = "Ready";
-    hint = (
-      <>
-        Hold <kbd>{keyLabel(status)}</kbd> in any app to talk.
-      </>
-    );
-  }
-  const live = tone === "live" || tone === "think";
+/** Only shown when something needs you: setup isn't done, or the model is
+ *  still loading. Ready, listening and writing show in the island instead. */
+function StatusCard({ status }: { status: Status }) {
+  const loading = !status.model_ready;
+  if (!setupNeeded(status) && !loading) return null;
+  const [tone, title, hint] = setupNeeded(status)
+    ? ["warn", "Finish setting up", "A few quick steps on Home."]
+    : ["loading", "Getting ready…", "Loading the speech model."];
   return (
     <div className={`status status-${tone}`} role="status" aria-live="polite">
       <div className="status-top">
-        {live ? (
-          <span className="mini-bars" aria-hidden>
-            <span />
-            <span />
-            <span />
-            <span />
-            <span />
-          </span>
-        ) : (
-          <span className="dot" aria-hidden />
-        )}
+        <span className="dot" aria-hidden />
         <span>{title}</span>
       </div>
       <p>{hint}</p>

@@ -26,7 +26,6 @@ import {
   FlameIcon,
   GaugeIcon,
   GlobeIcon,
-  LockIcon,
   MicIcon,
   SearchIcon,
   TextIcon,
@@ -78,15 +77,6 @@ export function Home({ status, history, download, onDownload, onRemove }: Props)
         <aside className="home-side" aria-label="Your stats">
           <StatsCard stats={stats} />
           <WeekChart week={stats.week} />
-          <div className="card privacy">
-            <span className="privacy-icon">
-              <LockIcon size={15} />
-            </span>
-            <div>
-              <h3>Private by design</h3>
-              <p>Speech becomes text on this Mac. Nothing you say is sent anywhere.</p>
-            </div>
-          </div>
         </aside>
       </div>
     </>
