@@ -69,7 +69,7 @@ struct IslandView: View {
                     DoneMark().transition(.pop)
                 } else if showsWings {
                     TalkTimer(started: controller.talkStarted, ended: controller.talkEnded,
-                              live: phase == .listening)
+                              live: phase == .listening, locked: controller.locked)
                         .transition(.bloom)
                 }
             }
@@ -79,67 +79,74 @@ struct IslandView: View {
     }
 }
 
-/// Your words as you say them, on one line. The line starts in the middle;
-/// as it grows it glides left, so the newest word is always in view on the
-/// right and the oldest slip away under a soft fade. Each new word fades in
-/// where it lands, so nothing jumps.
+/// Your words as you say them, on one line, typed out letter by letter the
+/// way a chat reply streams in. The line starts in the middle; as it grows
+/// it glides left, so the newest letters are always in view on the right
+/// and the oldest slip away under a soft fade.
+///
+/// Text arrives from dictation in bursts (a few words every half second), so
+/// the typing runs a little behind and speeds up to catch up: what's still to
+/// type is always done within `Island.liveCatchUp`.
 struct LiveTextView: View {
     let text: String
     let width: CGFloat
-    /// When each word ("index:word") first showed up.
-    @State private var arrivals: [String: Date] = [:]
+    /// The typing is a function of time: `from` letters were showing at
+    /// `since`, and it types at `rate` letters a second from there.
+    @State private var typing = Typing()
 
-    private var words: [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
+    struct Typing {
+        var from: Double = 0
+        var since = Date()
+        var rate: Double = 60
+        func shown(at now: Date, of total: Int) -> Double {
+            min(Double(total), from + rate * max(0, now.timeIntervalSince(since)))
+        }
+    }
 
     var body: some View {
+        let letters = Array(text)
         let available = width - 2 * Island.livePadding
-        let lineWidth = Measure.text(text, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
-        let overflows = lineWidth > available
-        let shift = overflows ? available - lineWidth : (available - lineWidth) / 2
-        let settled = arrivals.values.allSatisfy { $0.timeIntervalSinceNow < -Island.liveFadeIn }
-            && arrivals.count >= words.count
-        TimelineView(.animation(paused: settled)) { context in
-            line(at: context.date)
-                .contentTransition(.identity)
+        TimelineView(.animation(paused: typing.shown(at: Date(), of: letters.count) >= Double(letters.count))) { context in
+            let shown = typing.shown(at: context.date, of: letters.count)
+            let whole = Int(shown)
+            let typed = String(letters.prefix(whole))
+            // Measure what's typed (and part of the letter being typed), so
+            // the line moves smoothly rather than a letter at a time.
+            let next = whole < letters.count ? String(letters[whole]) : ""
+            let partial = shown - Double(whole)
+            let lineWidth = Measure.text(typed, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
+                + CGFloat(partial) * Measure.text(next, font: Island.liveFont, maxWidth: 100).width
+            let overflows = lineWidth > available
+            let shift = overflows ? available - lineWidth : (available - lineWidth) / 2
+            (Text(typed) + Text(next).foregroundColor(.white.opacity(0.92 * partial)))
+                .font(Font(Island.liveFont))
+                .foregroundColor(.white.opacity(0.92))
                 .fixedSize()
                 .offset(x: shift)
                 .frame(width: available, alignment: .leading)
+                .mask(
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(overflows ? 0 : 1), location: 0),
+                        .init(color: .black, location: overflows ? 0.2 : 0),
+                    ], startPoint: .leading, endPoint: .trailing)
+                )
         }
         .clipped()
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .black.opacity(overflows ? 0 : 1), location: 0),
-                .init(color: .black, location: overflows ? 0.2 : 0),
-            ], startPoint: .leading, endPoint: .trailing)
-        )
+        .transaction { $0.animation = nil }   // the typing moves it; nothing else should
         .frame(height: Island.liveRow)
         .padding(.horizontal, Island.livePadding)
-        .onAppear { note(words) }
-        .onChange(of: text) { note(words) }
+        .onAppear { retype(from: "", to: text) }
+        .onChange(of: text) { old, new in retype(from: old, to: new) }
     }
 
-    /// The line as one Text, so it lays out exactly like the measurement;
-    /// only each word's opacity changes as it arrives.
-    private func line(at now: Date) -> Text {
-        words.enumerated().reduce(Text("")) { line, item in
-            let (index, word) = item
-            let age = arrivals["\(index):\(word)"].map { now.timeIntervalSince($0) } ?? 0
-            let t = min(1, max(0, age / Island.liveFadeIn))
-            let opacity = 0.92 * (1 - pow(1 - t, 3))   // ease out
-            return line + Text(index == 0 ? word : " " + word)
-                .foregroundColor(.white.opacity(opacity))
-        }
-        .font(Font(Island.liveFont))
-    }
-
-    private func note(_ words: [String]) {
+    /// New text: keep what's typed of the part that didn't change, and pick a
+    /// speed that finishes the rest in time.
+    private func retype(from old: String, to new: String) {
         let now = Date()
-        var next: [String: Date] = [:]
-        for (index, word) in words.enumerated() {
-            let key = "\(index):\(word)"
-            next[key] = arrivals[key] ?? now
-        }
-        arrivals = next
+        let same = zip(old, new).prefix { $0 == $1 }.count
+        let shown = min(typing.shown(at: now, of: old.count), Double(same))
+        let left = Double(new.count) - shown
+        typing = Typing(from: shown, since: now, rate: max(Island.liveTypeRate, left / Island.liveCatchUp))
     }
 }
 
@@ -212,26 +219,50 @@ struct AppBadge: View {
 }
 
 /// How long you've been talking, beside the notch. A dot breathes while
-/// the mic is open; the time stops when you let go.
+/// the mic is open; the time stops when you let go. Hands-free, it becomes a
+/// blue pill with a lock for as long as it lasts, so you can tell at a glance
+/// that Utter is still listening on its own.
 struct TalkTimer: View {
     let started: Date?
     let ended: Date?
     let live: Bool
+    let locked: Bool
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { context in
             let end = ended ?? context.date
             let seconds = max(0, Int(end.timeIntervalSince(started ?? end)))
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(live ? Palette.blue : Color.white.opacity(0.35))
-                    .frame(width: 6, height: 6)
-                    .opacity(live ? 0.55 + 0.45 * sin(context.date.timeIntervalSinceReferenceDate * 4) : 1)
+            let breathing = live ? 0.55 + 0.45 * sin(context.date.timeIntervalSinceReferenceDate * 4) : 1
+            HStack(spacing: 4) {
+                ZStack {
+                    if locked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(live ? Palette.blue : Color.white.opacity(0.5))
+                            .transition(.pop)
+                    } else {
+                        Circle()
+                            .fill(live ? Palette.blue : Color.white.opacity(0.35))
+                            .frame(width: 6, height: 6)
+                            .opacity(breathing)
+                            .transition(.pop)
+                    }
+                }
+                .frame(width: 10)
                 Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
                     .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(live ? 0.86 : 0.5))
+                    .foregroundStyle(locked && live ? Palette.blue : .white.opacity(live ? 0.86 : 0.5))
             }
+            .padding(.horizontal, locked ? 7 : 0)
+            .frame(height: 20)
+            .background(
+                Capsule()
+                    .fill(Palette.blue.opacity(locked && live ? 0.16 : 0))
+                    .overlay(Capsule().strokeBorder(Palette.blue.opacity(locked && live ? 0.35 : 0), lineWidth: 1))
+            )
+            .padding(.trailing, locked ? -7 : 0)   // the pill grows outward, the time stays put
         }
+        .animation(Motion.morph, value: locked)
     }
 }
 

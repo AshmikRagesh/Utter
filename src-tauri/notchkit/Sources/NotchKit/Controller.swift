@@ -86,7 +86,8 @@ enum Island {
     static let liveWidth: CGFloat = 440       // the widest the island grows for your words
     static let livePadding: CGFloat = 20
     static let liveRow: CGFloat = 20          // the line your words show on
-    static let liveFadeIn: TimeInterval = 0.35 // a new word coming into view
+    static let liveTypeRate: Double = 45      // letters a second when typing isn't behind
+    static let liveCatchUp: Double = 0.6      // seconds to type out whatever has arrived
 
     static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
@@ -131,9 +132,6 @@ enum Motion {
     static var morph: Animation { reduced ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.84) }
     /// Tucking back into the notch: no bounce.
     static var close: Animation { reduced ? .easeIn(duration: 0.16) : .spring(response: 0.38, dampingFraction: 0.94) }
-    /// New words gliding in and the line sliding left: soft, no bounce, a
-    /// little slower than a shape change so it reads as a flow.
-    static var words: Animation { reduced ? .easeOut(duration: 0.15) : .spring(response: 0.55, dampingFraction: 0.92) }
 }
 
 /// Mic loudness, read every frame by the waveform. Kept out of `Controller`
@@ -448,7 +446,7 @@ final class Controller: ObservableObject {
 
     func receiveLive(_ text: String) {
         guard phase == .listening || phase == .writing else { return }
-        withAnimation(Motion.words) {
+        withAnimation(Motion.morph) {
             liveText = text
             // Your words take the place of passing hints.
             if note == .handsFreeHint || note == .handsFreeOn { note = nil }
@@ -668,6 +666,7 @@ extension Controller {
             }
         }
         if state == "live" {
+            locked = true   // shows the hands-free pill too
             // Words arrive the way dictation sends them: a few at a time,
             // every half second.
             let words = ("So I was thinking we could move the design review to Thursday afternoon, "

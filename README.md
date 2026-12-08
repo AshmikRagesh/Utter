@@ -9,8 +9,8 @@ nothing you say leaves your machine.
 
 | Do this | What happens |
 | --- | --- |
-| Hold **fn**, speak, release | An island grows out of the notch and shows your words on one line as you say them (centered at first, then sliding left), then the finished text is pasted at the cursor |
-| Double-tap **fn** | Hands-free: keep talking without holding anything, tap **fn** again to finish |
+| Hold **fn**, speak, release | An island grows out of the notch and types your words out on one line as you say them (centered at first, then sliding left), then the finished text is pasted at the cursor |
+| Double-tap **fn** | Hands-free: keep talking without holding anything (the timer turns into a blue lock pill), tap **fn** again to finish |
 | **fn** with another key (fn + ←) | A normal shortcut; Utter stays out of the way |
 | **Esc** while talking | Cancels, nothing is pasted |
 | No text field selected | A card shows what you said, with **Copy** and **Dismiss** |
