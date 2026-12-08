@@ -34,6 +34,7 @@
     "active": true,
     "targets": "all",
     "externalBin": ["binaries/llama-server"],
+    "resources": { "resources/ggml-silero-v6.2.0.bin": "ggml-silero-v6.2.0.bin" },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

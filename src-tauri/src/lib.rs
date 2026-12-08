@@ -7,6 +7,7 @@ pub mod notch;
 pub mod paste;
 pub mod store;
 pub mod transcribe;
+pub mod vad;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -22,6 +23,10 @@ const HOLD_MS: i32 = 250;
 const SILENCE_PEAK: f32 = 0.015;
 /// Shortest recording worth transcribing.
 const MIN_SECONDS: f32 = 0.3;
+/// After this long unused, macOS lets the GPU and Whisper's memory go cold and
+/// the next transcription takes 2–3 s instead of 0.7 s, so the talk key warms
+/// Whisper up while you speak.
+const WARM_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -139,6 +144,9 @@ impl Settings {
 struct AppState {
     rec: Mutex<Rec>,
     engine: transcribe::Engine,
+    vad: vad::Vad,
+    /// When Whisper last ran (a dictation or a warm-up).
+    whisper_used: Mutex<Instant>,
     history: Mutex<Vec<Entry>>,
     language: Mutex<String>,
     vocabulary: Mutex<String>,
@@ -215,6 +223,19 @@ extern "C" fn on_start() {
     if let Some(model) = formatting_model(app()) {
         formatter::FORMATTER.prepare(model);
     }
+    let cold = {
+        let mut used = state.whisper_used.lock().unwrap();
+        let cold = used.elapsed() > WARM_FOR;
+        *used = Instant::now();
+        cold
+    };
+    if cold {
+        std::thread::spawn(|| {
+            let started = Instant::now();
+            let _ = app().state::<AppState>().engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "");
+            log!("warmed Whisper up in {} ms", started.elapsed().as_millis());
+        });
+    }
 
     std::thread::spawn(|| {
         let state = app().state::<AppState>();
@@ -285,10 +306,29 @@ fn finish(captured: audio::Captured, transcribe: bool) {
         let state = app().state::<AppState>();
         let started = Instant::now();
         let audio_seconds = captured.seconds();
-        let pcm = audio::pad_for_whisper(audio::resample_to_16k(&captured.samples, captured.sample_rate));
+        let mut pcm = audio::resample_to_16k(&captured.samples, captured.sample_rate);
+        // Nobody spoke (noise, typing, a breath): paste nothing rather than let
+        // Whisper make something up. Otherwise drop the silence around the speech.
+        if state.vad.is_loaded() {
+            match state.vad.speech(&pcm) {
+                Ok(Some(range)) => {
+                    log!("speech {:.2}–{:.2}s of {:.2}s", range.start as f32 / 16e3, range.end as f32 / 16e3, pcm.len() as f32 / 16e3);
+                    pcm = pcm[range].to_vec();
+                }
+                Ok(None) => {
+                    log!("skipped: no speech detected");
+                    set_phase(Phase::Idle);
+                    notch::result("");
+                    return;
+                }
+                Err(e) => log!("{e:#}"),
+            }
+        }
+        let pcm = audio::pad_for_whisper(pcm);
         let language = state.language.lock().unwrap().clone();
         let vocabulary = state.vocabulary.lock().unwrap().clone();
 
+        *state.whisper_used.lock().unwrap() = Instant::now();
         match state.engine.transcribe(&pcm, &language, &vocabulary) {
             Ok(raw) => {
                 let mut text = cleanup::clean(&raw);
@@ -571,6 +611,8 @@ pub fn run() {
         .manage(AppState {
             rec: Mutex::new(Rec::None),
             engine: transcribe::Engine::default(),
+            vad: vad::Vad::default(),
+            whisper_used: Mutex::new(Instant::now()),
             history: Mutex::new(Vec::new()),
             language: Mutex::new("en".into()),
             vocabulary: Mutex::new(String::new()),
@@ -598,6 +640,13 @@ pub fn run() {
             }
             if let Ok(dir) = app.path().app_data_dir() {
                 formatter::FORMATTER.setup(&dir);
+            }
+            match app.path().resolve(vad::MODEL_FILE, tauri::path::BaseDirectory::Resource) {
+                Ok(path) => match app.state::<AppState>().vad.load(&path) {
+                    Ok(()) => log!("voice detection ready"),
+                    Err(e) => log!("{e:#}"),
+                },
+                Err(e) => log!("no voice detection model: {e}"),
             }
             let shortcuts = app.state::<AppState>().shortcuts.lock().unwrap().clone();
             #[cfg(target_os = "macos")]

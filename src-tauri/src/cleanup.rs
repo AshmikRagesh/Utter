@@ -11,6 +11,8 @@ const SOUND_TAGS: &[&str] = &[
 /// Things Whisper sometimes invents when it hears nothing at all.
 const SILENCE_HALLUCINATIONS: &[&str] = &[
     "thank you.", "thanks for watching!", "thank you for watching.", "you", "bye.", ".",
+    // Lines of transcribe.rs's style prompt, which Whisper repeats when it hears only noise.
+    "hello.", "here's what i think.", "here's what i think, and why it matters.", "and why it matters.",
 ];
 
 pub fn clean(raw: &str) -> String {

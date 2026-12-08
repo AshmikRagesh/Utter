@@ -1,6 +1,8 @@
 //! Headless check of the speech pipeline (no mic, no hotkey):
 //!   cargo run --release --example transcribe -- <model.bin> <audio.wav>... [language]
 //!
+//! With UTTER_VAD_MODEL (src-tauri/resources/ggml-silero-*.bin) set, voice
+//! detection runs first, as in the app.
 //! With UTTER_FORMAT_MODEL (the .gguf) and UTTER_LLAMA_SERVER (the binary from
 //! scripts/build-llama-server.sh) set, it also runs smart formatting.
 
@@ -37,10 +39,24 @@ fn main() {
     if let Some(m) = &format_model {
         formatter.prepare(m.clone());
     }
+    let vad = utter_lib::vad::Vad::default();
+    if let Some(path) = std::env::var_os("UTTER_VAD_MODEL") {
+        vad.load(Path::new(&path)).expect("load voice detector");
+    }
 
     for wav in &wavs {
         let (mono, rate) = read_wav(wav);
-        let pcm = utter_lib::audio::pad_for_whisper(utter_lib::audio::resample_to_16k(&mono, rate));
+        let mut pcm = utter_lib::audio::resample_to_16k(&mono, rate);
+        if vad.is_loaded() {
+            let t = Instant::now();
+            let speech = vad.speech(&pcm).expect("vad");
+            println!("\n{wav}: vad {} ms: {:?} of {} samples", t.elapsed().as_millis(), speech, pcm.len());
+            match speech {
+                Some(range) => pcm = pcm[range].to_vec(),
+                None => continue,
+            }
+        }
+        let pcm = utter_lib::audio::pad_for_whisper(pcm);
         let t = Instant::now();
         let raw = engine.transcribe(&pcm, &language, "").expect("transcribe");
         println!("\n{wav}: {:.1}s audio, whisper {} ms", mono.len() as f32 / rate as f32, t.elapsed().as_millis());

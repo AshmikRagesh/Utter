@@ -37,10 +37,10 @@ The Utter window has three pages:
 
 ### Smart formatting
 
-Optional, free and offline: a small language model on the Mac rewrites each dictation as written
-text. It adds punctuation and sentence breaks, keeps only your corrections ("at 5, no, 6" → "at 6"),
-drops fillers like "you know", turns spoken lists into bullet points and spells your Dictionary words
-right. Settings → Dictation → Smart formatting downloads the model once (2.5 GB), then it's an on/off
+Optional, free and offline: a small language model on the Mac fixes what speech recognition can't.
+It keeps only your corrections ("at 5, no, 6" → "at 6", "sorry, Tuesday is what I meant"), drops
+fillers and stutters, turns "first… second… third…" into bullet points, drops words you spell out
+letter by letter and fixes words misheard as one of your Dictionary words ("Atter" → "Utter"). Settings → Dictation → Smart formatting downloads the model once (2.5 GB), then it's an on/off
 switch.
 
 - It never answers or follows what you say: "can you explain photosynthesis" is written down, not
@@ -48,8 +48,19 @@ switch.
   translation, a summary) is thrown away for the plain text.
 - If the model is slow, missing or fails, you get the plain text. Formatting only ever adds to a
   dictation, never loses it.
-- It starts loading the moment you press the talk key, adds about 0.1–1.5 s after you stop (on an M5),
-  and quits after 15 idle minutes to give back its memory (about 3 GB).
+- Only dictations with something to fix go to the model: a correction word (no, sorry, actually,
+  scratch that…), a numbered list, a filler, a stutter, a spelled-out word or a long sentence without
+  punctuation. Everything else pastes straight away; Whisper already punctuates fluent speech well.
+- The model starts loading the moment you press the talk key, adds about 0.3–1.3 s when it runs (on
+  an M5; n-gram speculative decoding copies runs of words from the dictation instead of generating
+  them), and quits after 15 idle minutes to give back its memory (about 3 GB).
+
+### Only what you said
+
+Before Whisper runs, Silero voice detection (`vad.rs`, 885 KB, shipped in the app) checks the
+recording for speech. Pressing the key and saying nothing, background noise, typing or music give
+nothing at all, rather than Whisper making up "Thank you." or "Here's what I think." from the noise.
+When there is speech, the silence around it is cut off before Whisper reads it.
 
 ⌘1, ⌘2 and ⌘3 switch pages. Dictations and settings are saved in
 `~/Library/Application Support/app.utter.desktop/` (`history.json`, `settings.json`) and never
@@ -67,7 +78,8 @@ talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the 
 
 - **Rust (`src-tauri/src/`)**: `audio.rs` mic capture (open only while dictating), `transcribe.rs`
   Whisper large-v3-turbo (5-bit, 574 MB; about 0.8–1.2 s for a sentence on Apple silicon),
-  `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations, `formatter.rs` smart formatting
+  `vad.rs` voice detection, `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations,
+  `formatter.rs` smart formatting
   (runs llama.cpp's `llama-server` on 127.0.0.1 with Qwen3 4B Instruct and checks its answers),
   `model.rs` downloads the models,
   `notch.rs` is the bridge to Swift, `log.rs` the diagnostic log.
@@ -136,6 +148,7 @@ Add smart formatting to that check (several .wav files can be given at once):
 
 ```bash
 M=~/Library/Application\ Support/app.utter.desktop/models
+UTTER_VAD_MODEL=$PWD/resources/ggml-silero-v6.2.0.bin \
 UTTER_LLAMA_SERVER=$PWD/binaries/llama-server-aarch64-apple-darwin \
 UTTER_FORMAT_MODEL="$M/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" \
   cargo run --release --example transcribe -- "$M/ggml-large-v3-turbo-q5_0.bin" /tmp/t.wav en
@@ -198,4 +211,5 @@ npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/
 Speech recognition by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) using
 OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT). Smart formatting by
 [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
-[Qwen3 4B Instruct 2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) (Apache 2.0).
+[Qwen3 4B Instruct 2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) (Apache 2.0). Voice
+detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), whisper.cpp's conversion.
