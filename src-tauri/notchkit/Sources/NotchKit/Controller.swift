@@ -86,15 +86,19 @@ enum Island {
     static let liveWidth: CGFloat = 440       // the widest the island grows for your words
     static let livePadding: CGFloat = 20
     static let liveRow: CGFloat = 20          // the line your words show on
-    static let liveTypeRate: Double = 45      // letters a second when typing isn't behind
-    static let liveCatchUp: Double = 0.6      // seconds to type out whatever has arrived
+    static let liveTypeRate: Double = 20      // letters a second: a little faster than speech
+    static let liveCatchUp: Double = 2.5      // seconds to type out whatever has arrived
+    static let liveGap: CGFloat = 8           // between the voice wave and your words
+    static let liveOpacity: Double = 0.66     // soft gray, so the line doesn't shout
+    static let liveHoverOpacity: Double = 0.85
+    static let liveTracking: CGFloat = 0.1
 
     static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let actionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     static let keycapFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
     static let bodyFont = NSFont.systemFont(ofSize: 15)
-    static let liveFont = NSFont.systemFont(ofSize: 13.5, weight: .medium)
+    static let liveFont = NSFont.systemFont(ofSize: 14, weight: .regular)
 }
 
 struct IslandLayout: Equatable {
@@ -153,6 +157,11 @@ final class Controller: ObservableObject {
     @Published private(set) var cardText = ""
     /// Your words so far while you talk (and while Utter finishes writing).
     @Published private(set) var liveText = ""
+    /// How far the live line is scrolled back from its end, in points.
+    @Published private(set) var liveScroll: CGFloat = 0
+    @Published private(set) var hoveringLive = false
+    /// You clicked the live line: when the text comes, open it in Utter.
+    private var openAfterResult = false
     /// When this dictation started and stopped, for the timer beside the notch.
     @Published private(set) var talkStarted: Date?
     @Published private(set) var talkEnded: Date?
@@ -232,7 +241,7 @@ final class Controller: ObservableObject {
             let top = band + (phase == .done ? Island.drop : Island.waveRow)
             guard let note else {
                 if showsLiveText {
-                    return IslandLayout(size: CGSize(width: liveWidth(compact: compact), height: top + Island.liveRow + 10),
+                    return IslandLayout(size: CGSize(width: liveWidth(compact: compact), height: top + Island.liveGap + Island.liveRow + 12),
                                         radius: Island.noteRadius, shoulder: Island.shoulder)
                 }
                 return IslandLayout(size: CGSize(width: compact, height: top), radius: Island.compactRadius, shoulder: Island.shoulder)
@@ -336,7 +345,7 @@ final class Controller: ObservableObject {
         panel?.setInteractive(false)
         panel?.place()
         visible = true
-        liveText = ""
+        liveText = ""; liveScroll = 0; hoveringLive = false; openAfterResult = false
         withAnimation(phase == .idle ? Motion.open : Motion.morph) {
             note = handsFree ? .handsFreeOn : nil
             locked = handsFree
@@ -446,11 +455,14 @@ final class Controller: ObservableObject {
 
     func receiveLive(_ text: String) {
         guard phase == .listening || phase == .writing else { return }
+        let first = liveText.isEmpty && !text.isEmpty
         withAnimation(Motion.morph) {
             liveText = text
             // Your words take the place of passing hints.
             if note == .handsFreeHint || note == .handsFreeOn { note = nil }
         }
+        // The line can be scrolled and clicked.
+        if first { panel?.setInteractive(true) }
     }
 
     func receiveResult(_ text: String) {
@@ -459,7 +471,17 @@ final class Controller: ObservableObject {
             return
         }
         if text.isEmpty {
+            openAfterResult = false
             show(.nothingHeard)
+            return
+        }
+        if openAfterResult {
+            openAfterResult = false
+            // It's in Utter's history already; keep it on the clipboard too.
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            close()
+            Controller.openMainWindow()
             return
         }
         let focus = Focus.editableFocus()
@@ -563,7 +585,7 @@ final class Controller: ObservableObject {
             phase = .idle
             note = nil
             locked = false
-            liveText = ""
+            liveText = ""; liveScroll = 0; hoveringLive = false
         }
         hideWork = after(0.6) { [weak self] in
             guard let self, self.phase == .idle else { return }
@@ -573,6 +595,25 @@ final class Controller: ObservableObject {
 
     func setHovering(_ inside: Bool) {
         hovering = inside
+        let live = inside && showsLiveText
+        if live != hoveringLive { withAnimation(.easeOut(duration: 0.15)) { hoveringLive = live } }
+    }
+
+    /// Sideways scrolling over the live line reads back through it.
+    func scrollLive(_ delta: CGFloat) {
+        guard showsLiveText else { return }
+        let available = layout.size.width - 2 * Island.livePadding
+        let overflow = max(0, Measure.text(liveText, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width - available)
+        liveScroll = min(overflow, max(0, liveScroll + delta))
+    }
+
+    /// Clicking the live line: stop (if still listening) and show the text in
+    /// Utter instead of pasting it.
+    func openFromLive() {
+        guard phase == .listening || phase == .writing else { return }
+        log("live text clicked: stop and open Utter")
+        openAfterResult = true
+        if phase == .listening { finish() }
     }
 
     // MARK: the no-text-field card

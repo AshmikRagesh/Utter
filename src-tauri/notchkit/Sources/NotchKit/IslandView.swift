@@ -39,7 +39,10 @@ struct IslandView: View {
             if phase == .card {
                 CardView(controller: controller).transition(.bloom)
             } else if controller.note == nil && controller.showsLiveText {
-                LiveTextView(text: controller.liveText, width: controller.layout.size.width)
+                LiveTextView(text: controller.liveText, width: controller.layout.size.width,
+                             scroll: controller.liveScroll, hovering: controller.hoveringLive,
+                             open: controller.openFromLive)
+                    .padding(.top, Island.liveGap)
                     .transition(.bloom)
             } else if let note = controller.note {
                 NoteRowView(note: note, row: controller.noteRow(note)) { controller.perform($0) }
@@ -56,7 +59,7 @@ struct IslandView: View {
         HStack(spacing: 0) {
             ZStack(alignment: .leading) {
                 if showsWings {
-                    AppBadge(icon: controller.appIcon, locked: controller.locked).transition(.bloom)
+                    AppBadge(icon: controller.appIcon).transition(.bloom)
                 }
             }
             .padding(.leading, Island.wingInset)
@@ -85,11 +88,18 @@ struct IslandView: View {
 /// and the oldest slip away under a soft fade.
 ///
 /// Text arrives from dictation in bursts (a few words every half second), so
-/// the typing runs a little behind and speeds up to catch up: what's still to
-/// type is always done within `Island.liveCatchUp`.
+/// the typing runs at an easy, steady pace and only speeds up when it falls
+/// well behind: whatever has arrived is typed within `Island.liveCatchUp`.
+///
+/// Scroll sideways (trackpad or wheel) to read back; click to stop and open
+/// the dictation in Utter.
 struct LiveTextView: View {
     let text: String
     let width: CGFloat
+    /// How far you've scrolled back from the end, in points.
+    let scroll: CGFloat
+    let hovering: Bool
+    let open: () -> Void
     /// The typing is a function of time: `from` letters were showing at
     /// `since`, and it types at `rate` letters a second from there.
     @State private var typing = Typing()
@@ -97,7 +107,7 @@ struct LiveTextView: View {
     struct Typing {
         var from: Double = 0
         var since = Date()
-        var rate: Double = 60
+        var rate: Double = Island.liveTypeRate
         func shown(at now: Date, of total: Int) -> Double {
             min(Double(total), from + rate * max(0, now.timeIntervalSince(since)))
         }
@@ -116,18 +126,23 @@ struct LiveTextView: View {
             let partial = shown - Double(whole)
             let lineWidth = Measure.text(typed, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
                 + CGFloat(partial) * Measure.text(next, font: Island.liveFont, maxWidth: 100).width
-            let overflows = lineWidth > available
-            let shift = overflows ? available - lineWidth : (available - lineWidth) / 2
-            (Text(typed) + Text(next).foregroundColor(.white.opacity(0.92 * partial)))
+            let overflow = max(0, lineWidth - available)
+            let back = min(scroll, overflow)
+            let shift = overflow > 0 ? -overflow + back : (available - lineWidth) / 2
+            let color = Color.white.opacity(hovering ? Island.liveHoverOpacity : Island.liveOpacity)
+            (Text(typed) + Text(next).foregroundColor(color.opacity(partial)))
                 .font(Font(Island.liveFont))
-                .foregroundColor(.white.opacity(0.92))
+                .tracking(Island.liveTracking)
+                .foregroundColor(color)
                 .fixedSize()
                 .offset(x: shift)
                 .frame(width: available, alignment: .leading)
                 .mask(
                     LinearGradient(stops: [
-                        .init(color: .black.opacity(overflows ? 0 : 1), location: 0),
-                        .init(color: .black, location: overflows ? 0.2 : 0),
+                        .init(color: .black.opacity(overflow - back > 1 ? 0 : 1), location: 0),
+                        .init(color: .black, location: overflow - back > 1 ? 0.16 : 0),
+                        .init(color: .black, location: back > 1 ? 0.84 : 1),
+                        .init(color: .black.opacity(back > 1 ? 0 : 1), location: 1),
                     ], startPoint: .leading, endPoint: .trailing)
                 )
         }
@@ -135,6 +150,9 @@ struct LiveTextView: View {
         .transaction { $0.animation = nil }   // the typing moves it; nothing else should
         .frame(height: Island.liveRow)
         .padding(.horizontal, Island.livePadding)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .help("Click to stop and open in Utter")
         .onAppear { retype(from: "", to: text) }
         .onChange(of: text) { old, new in retype(from: old, to: new) }
     }
@@ -185,33 +203,18 @@ struct IslandShape: Shape {
 
 // MARK: - band pieces
 
-/// The app your words will land in. A small lock means hands-free.
+/// The app your words will land in.
 struct AppBadge: View {
     let icon: NSImage?
-    let locked: Bool
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Group {
-                if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
-                } else {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(width: 22, height: 22)
-
-            if locked {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 7, weight: .bold))
+        Group {
+            if let icon {
+                Image(nsImage: icon).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 13, height: 13)
-                    .background(Circle().fill(Color(white: 0.26)))
-                    .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5))
-                    .offset(x: 5, y: 4)
-                    .transition(.pop)
             }
         }
         .frame(width: 22, height: 22)
@@ -220,8 +223,8 @@ struct AppBadge: View {
 
 /// How long you've been talking, beside the notch. A dot breathes while
 /// the mic is open; the time stops when you let go. Hands-free, it becomes a
-/// blue pill with a lock for as long as it lasts, so you can tell at a glance
-/// that Utter is still listening on its own.
+/// quiet gray pill with a lock for as long as it lasts, so you can tell at a
+/// glance that Utter is still listening on its own.
 struct TalkTimer: View {
     let started: Date?
     let ended: Date?
@@ -237,8 +240,8 @@ struct TalkTimer: View {
                 ZStack {
                     if locked {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(live ? Palette.blue : Color.white.opacity(0.5))
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(live ? 0.55 : 0.4))
                             .transition(.pop)
                     } else {
                         Circle()
@@ -251,14 +254,12 @@ struct TalkTimer: View {
                 .frame(width: 10)
                 Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
                     .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(locked && live ? Palette.blue : .white.opacity(live ? 0.86 : 0.5))
+                    .foregroundStyle(.white.opacity(live ? (locked ? 0.7 : 0.86) : 0.5))
             }
             .padding(.horizontal, locked ? 7 : 0)
             .frame(height: 20)
             .background(
-                Capsule()
-                    .fill(Palette.blue.opacity(locked && live ? 0.16 : 0))
-                    .overlay(Capsule().strokeBorder(Palette.blue.opacity(locked && live ? 0.35 : 0), lineWidth: 1))
+                Capsule().fill(Color.white.opacity(locked && live ? 0.08 : 0))
             )
             .padding(.trailing, locked ? -7 : 0)   // the pill grows outward, the time stays put
         }

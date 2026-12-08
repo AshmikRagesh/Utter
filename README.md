@@ -10,9 +10,11 @@ nothing you say leaves your machine.
 | Do this | What happens |
 | --- | --- |
 | Hold **fn**, speak, release | An island grows out of the notch and types your words out on one line as you say them (centered at first, then sliding left), then the finished text is pasted at the cursor |
-| Double-tap **fn** | Hands-free: keep talking without holding anything (the timer turns into a blue lock pill), tap **fn** again to finish |
+| Double-tap **fn** | Hands-free: keep talking without holding anything (the timer gets a small lock), tap **fn** again to finish |
 | **fn** with another key (fn + ←) | A normal shortcut; Utter stays out of the way |
 | **Esc** while talking | Cancels, nothing is pasted |
+| Scroll sideways on your words in the island | Reads back through what you've said so far |
+| Click your words in the island | Stops and opens the dictation in Utter (also copied), instead of pasting |
 | No text field selected | A card shows what you said, with **Copy** and **Dismiss** |
 
 Every shortcut can be changed in Settings → Shortcuts: click one, then press the new key. Talk can

@@ -57,8 +57,9 @@ final class IslandPanel: NSPanel {
         if self.frame != target { setFrame(target, display: true) }
     }
 
-    // Clicks only matter while the card is open, and only on the island
-    // itself; everywhere else they go to the apps underneath.
+    // Clicks and scrolls only matter while the card is open or your words are
+    // showing, and only on the island itself; everywhere else they go to the
+    // apps underneath.
     func setInteractive(_ on: Bool) {
         monitors.forEach { NSEvent.removeMonitor($0) }
         monitors.removeAll()
@@ -95,4 +96,13 @@ final class IslandPanel: NSPanel {
 
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Sideways scrolling over the island reads back through your words. A
+    /// plain mouse wheel (no sideways motion) scrolls them too.
+    override func scrollWheel(with event: NSEvent) {
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        var delta = abs(dx) >= abs(dy) ? dx : dy
+        if !event.hasPreciseScrollingDeltas { delta *= 8 }
+        Controller.shared.scrollLive(delta)
+    }
 }
