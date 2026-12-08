@@ -9,7 +9,7 @@ nothing you say leaves your machine.
 
 | Do this | What happens |
 | --- | --- |
-| Hold **fn**, speak, release | An island grows out of the notch and shows your words as you say them, then the finished text is pasted at the cursor |
+| Hold **fn**, speak, release | An island grows out of the notch and shows your words on one line as you say them (centered at first, then sliding left), then the finished text is pasted at the cursor |
 | Double-tap **fn** | Hands-free: keep talking without holding anything, tap **fn** again to finish |
 | **fn** with another key (fn + ←) | A normal shortcut; Utter stays out of the way |
 | **Esc** while talking | Cancels, nothing is pasted |
@@ -146,7 +146,7 @@ Design the island without talking: show one state for 20 seconds with fake mic l
 keyboard or paste side effects.
 
 ```bash
-defaults write app.utter.desktop utter.preview card   # listening | writing | done | card | note | copied
+defaults write app.utter.desktop utter.preview card   # listening | live | writing | done | card | note | copied
 open /Applications/Utter.app
 defaults delete app.utter.desktop utter.preview         # back to normal
 ```

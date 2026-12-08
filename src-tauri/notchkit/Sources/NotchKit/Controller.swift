@@ -83,17 +83,17 @@ enum Island {
     static let cardTextInset: CGFloat = 12   // padding inside the panel that holds your words
     static let bodyLineSpacing: CGFloat = 4
     static let maxBodyLines: CGFloat = 6
-    static let liveWidth: CGFloat = 460       // the island while your words show live
-    static let livePadding: CGFloat = 18
-    static let liveLines: CGFloat = 2
+    static let liveWidth: CGFloat = 440       // the widest the island grows for your words
+    static let livePadding: CGFloat = 20
+    static let liveRow: CGFloat = 20          // the line your words show on
+    static let liveFadeIn: TimeInterval = 0.35 // a new word coming into view
 
     static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let actionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     static let keycapFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
     static let bodyFont = NSFont.systemFont(ofSize: 15)
-    static let liveFont = NSFont.systemFont(ofSize: 13.5)
-    static let liveLineSpacing: CGFloat = 3
+    static let liveFont = NSFont.systemFont(ofSize: 13.5, weight: .medium)
 }
 
 struct IslandLayout: Equatable {
@@ -131,6 +131,9 @@ enum Motion {
     static var morph: Animation { reduced ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.84) }
     /// Tucking back into the notch: no bounce.
     static var close: Animation { reduced ? .easeIn(duration: 0.16) : .spring(response: 0.38, dampingFraction: 0.94) }
+    /// New words gliding in and the line sliding left: soft, no bounce, a
+    /// little slower than a shape change so it reads as a flow.
+    static var words: Animation { reduced ? .easeOut(duration: 0.15) : .spring(response: 0.55, dampingFraction: 0.92) }
 }
 
 /// Mic loudness, read every frame by the waveform. Kept out of `Controller`
@@ -199,7 +202,7 @@ final class Controller: ObservableObject {
         Microphone.request()
 
         // Design preview: `defaults write app.utter.desktop utter.preview card`
-        // (or listening, writing, done, note), then launch Utter.
+        // (or listening, live, writing, done, note), then launch Utter.
         if let state = UserDefaults.standard.string(forKey: "utter.preview") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.preview(state) }
         }
@@ -231,7 +234,7 @@ final class Controller: ObservableObject {
             let top = band + (phase == .done ? Island.drop : Island.waveRow)
             guard let note else {
                 if showsLiveText {
-                    return IslandLayout(size: CGSize(width: max(compact, Island.liveWidth), height: top + liveTextHeight + 12),
+                    return IslandLayout(size: CGSize(width: liveWidth(compact: compact), height: top + Island.liveRow + 10),
                                         radius: Island.noteRadius, shoulder: Island.shoulder)
                 }
                 return IslandLayout(size: CGSize(width: compact, height: top), radius: Island.compactRadius, shoulder: Island.shoulder)
@@ -272,13 +275,11 @@ final class Controller: ObservableObject {
 
     var showsLiveText: Bool { !liveText.isEmpty && (phase == .listening || phase == .writing) }
 
-    /// One or two lines: the island grows to the second line, then the oldest
-    /// words scroll off the front.
-    var liveTextHeight: CGFloat {
-        let width = Island.liveWidth - 2 * Island.livePadding
-        let line = NSLayoutManager().defaultLineHeight(for: Island.liveFont)
-        let measured = Measure.text(liveText, font: Island.liveFont, maxWidth: width, lineSpacing: Island.liveLineSpacing).height
-        return measured > line * 1.5 ? 2 * line + Island.liveLineSpacing : line
+    /// The island widens with your first words (they stay centered), up to
+    /// `Island.liveWidth`; after that the line scrolls instead.
+    func liveWidth(compact: CGFloat) -> CGFloat {
+        let text = Measure.text(liveText, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
+        return min(max(compact, text + 2 * Island.livePadding), max(compact, Island.liveWidth))
     }
 
     var cardBodyHeight: CGFloat {
@@ -447,7 +448,7 @@ final class Controller: ObservableObject {
 
     func receiveLive(_ text: String) {
         guard phase == .listening || phase == .writing else { return }
-        withAnimation(Motion.morph) {
+        withAnimation(Motion.words) {
             liveText = text
             // Your words take the place of passing hints.
             if note == .handsFreeHint || note == .handsFreeOn { note = nil }
@@ -664,6 +665,21 @@ extension Controller {
             case "note": phase = .note; note = .micOff
             case "copied": phase = .note; note = .copied
             default: phase = .listening
+            }
+        }
+        if state == "live" {
+            // Words arrive the way dictation sends them: a few at a time,
+            // every half second.
+            let words = ("So I was thinking we could move the design review to Thursday afternoon, "
+                + "and also book a bigger room because the whole team is coming this time, "
+                + "and can you send the agenda to everyone before lunch.").split(separator: " ")
+            // Over and over (with a pause between), so the start is easy to watch.
+            var shown = 0
+            Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
+                guard self.phase == .listening else { timer.invalidate(); return }
+                shown += Int.random(in: 1...3)
+                if shown > words.count + 3 { shown = 0 }
+                self.receiveLive(words.prefix(min(shown, words.count)).joined(separator: " "))
             }
         }
         closeWork = after(20) { [weak self] in

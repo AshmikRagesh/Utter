@@ -39,7 +39,7 @@ struct IslandView: View {
             if phase == .card {
                 CardView(controller: controller).transition(.bloom)
             } else if controller.note == nil && controller.showsLiveText {
-                LiveTextView(text: controller.liveText, height: controller.liveTextHeight)
+                LiveTextView(text: controller.liveText, width: controller.layout.size.width)
                     .transition(.bloom)
             } else if let note = controller.note {
                 NoteRowView(note: note, row: controller.noteRow(note)) { controller.perform($0) }
@@ -79,24 +79,67 @@ struct IslandView: View {
     }
 }
 
-/// Your words as you say them: the latest two lines, the oldest words
-/// sliding off the front.
+/// Your words as you say them, on one line. The line starts in the middle;
+/// as it grows it glides left, so the newest word is always in view on the
+/// right and the oldest slip away under a soft fade. Each new word fades in
+/// where it lands, so nothing jumps.
 struct LiveTextView: View {
     let text: String
-    let height: CGFloat
+    let width: CGFloat
+    /// When each word ("index:word") first showed up.
+    @State private var arrivals: [String: Date] = [:]
+
+    private var words: [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
 
     var body: some View {
-        Text(text)
-            .font(Font(Island.liveFont))
-            .lineSpacing(Island.liveLineSpacing)
-            .foregroundStyle(.white.opacity(0.9))
-            .lineLimit(2)
-            .truncationMode(.head)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: height, alignment: .bottomLeading)
-            .padding(.horizontal, Island.livePadding)
-            .padding(.top, 2)
-            .animation(nil, value: text)
+        let available = width - 2 * Island.livePadding
+        let lineWidth = Measure.text(text, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
+        let overflows = lineWidth > available
+        let shift = overflows ? available - lineWidth : (available - lineWidth) / 2
+        let settled = arrivals.values.allSatisfy { $0.timeIntervalSinceNow < -Island.liveFadeIn }
+            && arrivals.count >= words.count
+        TimelineView(.animation(paused: settled)) { context in
+            line(at: context.date)
+                .contentTransition(.identity)
+                .fixedSize()
+                .offset(x: shift)
+                .frame(width: available, alignment: .leading)
+        }
+        .clipped()
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .black.opacity(overflows ? 0 : 1), location: 0),
+                .init(color: .black, location: overflows ? 0.2 : 0),
+            ], startPoint: .leading, endPoint: .trailing)
+        )
+        .frame(height: Island.liveRow)
+        .padding(.horizontal, Island.livePadding)
+        .onAppear { note(words) }
+        .onChange(of: text) { note(words) }
+    }
+
+    /// The line as one Text, so it lays out exactly like the measurement;
+    /// only each word's opacity changes as it arrives.
+    private func line(at now: Date) -> Text {
+        words.enumerated().reduce(Text("")) { line, item in
+            let (index, word) = item
+            let age = arrivals["\(index):\(word)"].map { now.timeIntervalSince($0) } ?? 0
+            let t = min(1, max(0, age / Island.liveFadeIn))
+            let opacity = 0.92 * (1 - pow(1 - t, 3))   // ease out
+            return line + Text(index == 0 ? word : " " + word)
+                .foregroundColor(.white.opacity(opacity))
+        }
+        .font(Font(Island.liveFont))
+    }
+
+    private func note(_ words: [String]) {
+        let now = Date()
+        var next: [String: Date] = [:]
+        for (index, word) in words.enumerated() {
+            let key = "\(index):\(word)"
+            next[key] = arrivals[key] ?? now
+        }
+        arrivals = next
     }
 }
 
