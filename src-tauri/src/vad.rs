@@ -44,14 +44,18 @@ impl Vad {
     /// Where the speech is in 16 kHz `audio`, as a sample range with a margin
     /// around it; None if nobody spoke.
     pub fn speech(&self, audio: &[f32]) -> Result<Option<std::ops::Range<usize>>> {
+        Ok(speech_range(&self.spans(audio)?, audio.len()))
+    }
+
+    /// The stretches of speech in 16 kHz `audio`, as (start, end) in seconds.
+    pub fn spans(&self, audio: &[f32]) -> Result<Vec<(f32, f32)>> {
         let mut guard = self.ctx.lock().unwrap();
         let ctx = guard.as_mut().ok_or_else(|| anyhow!("the voice detector isn't loaded"))?;
         let segments = ctx
             .segments_from_samples(WhisperVadParams::new(), audio)
             .map_err(|e| anyhow!("voice detection failed: {e:?}"))?;
         // whisper.cpp reports segment times in centiseconds.
-        let spans: Vec<(f32, f32)> = segments.map(|s| (s.start / 100.0, s.end / 100.0)).collect();
-        Ok(speech_range(&spans, audio.len()))
+        Ok(segments.map(|s| (s.start / 100.0, s.end / 100.0)).collect())
     }
 }
 

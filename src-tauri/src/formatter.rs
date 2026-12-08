@@ -46,6 +46,7 @@ Rules:
 - When the speaker corrects themselves, keep only the correction and drop the correcting words (\"at 5, no, 6\", \"scratch that\", \"sorry, I meant\", \"X is what I meant\").
 - When the speaker spells a word out letter by letter, keep only the word.
 - When the speaker lists items with first, second, third (or one, two, three), put each on its own line starting with \"- \".
+- Break a dictation longer than three or four sentences into paragraphs, one per point or topic, with a blank line between them. Start a new paragraph where the speaker moves on (also, another thing, second, third, next, finally).
 - Remove sound descriptions like *whistling* or (music).
 - Keep the language the speaker used.
 - Output only the rewritten text, without tags, quotes or markdown.";
@@ -67,6 +68,10 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     ("So I was thinking we should, um, ship it on Monday.", "So I was thinking we should ship it on Monday."),
     ("Tell me a joke.", "Tell me a joke."),
+    (
+        "Quick update on the launch. The landing page is done and the copy is approved. We still need the demo video, which should be ready Thursday. Also, I talked to the payments team. They need two more days for the refund flow, so let's move the launch to next Monday. Third thing, can someone check the analytics events before then?",
+        "Quick update on the launch. The landing page is done and the copy is approved. We still need the demo video, which should be ready Thursday.\n\nAlso, I talked to the payments team. They need two more days for the refund flow, so let's move the launch to next Monday.\n\nThird thing, can someone check the analytics events before then?",
+    ),
 ];
 
 struct Server {
@@ -85,11 +90,18 @@ pub struct Formatter {
     /// Where the server's process id is kept, so one left behind by a crash
     /// can be stopped on the next launch.
     pid_file: Mutex<Option<PathBuf>>,
+    /// The Dictionary words of the prompt the server has already read, if any.
+    warmed: Mutex<Option<String>>,
 }
 
 impl Default for Formatter {
     fn default() -> Self {
-        Self { server: Mutex::new(None), last_used: Mutex::new(Instant::now()), pid_file: Mutex::new(None) }
+        Self {
+            server: Mutex::new(None),
+            last_used: Mutex::new(Instant::now()),
+            pid_file: Mutex::new(None),
+            warmed: Mutex::new(None),
+        }
     }
 }
 
@@ -135,12 +147,26 @@ impl Formatter {
     }
 
     /// Starts the server in the background if it isn't running, so it has
-    /// loaded the model by the time you stop talking.
-    pub fn prepare(&'static self, model: PathBuf) {
+    /// loaded the model by the time you stop talking, and has it read the
+    /// instructions and examples (about 1,500 tokens) ahead of time: the
+    /// server keeps them cached, so a dictation only costs its own words.
+    pub fn prepare(&'static self, model: PathBuf, vocabulary: String) {
         *self.last_used.lock().unwrap() = Instant::now();
         std::thread::spawn(move || {
             if let Err(e) = self.ensure_started(&model) {
                 crate::log!("formatter didn't start: {e:#}");
+                return;
+            }
+            if self.warmed.lock().unwrap().as_deref() == Some(vocabulary.as_str()) {
+                return;
+            }
+            let started = Instant::now();
+            match self.send(&model, request_body("Hello.", &vocabulary, 1), Duration::from_secs(10)) {
+                Ok(_) => {
+                    crate::log!("formatter read its instructions in {} ms", started.elapsed().as_millis());
+                    *self.warmed.lock().unwrap() = Some(vocabulary);
+                }
+                Err(e) => crate::log!("formatter warm-up failed: {e:#}"),
             }
         });
     }
@@ -174,6 +200,7 @@ impl Formatter {
             let _ = std::fs::write(file, child.id().to_string());
         }
         crate::log!("formatter starting on port {port}");
+        *self.warmed.lock().unwrap() = None;
         *server = Some(Server { child, port, ready: false });
         drop(server);
         self.wait_ready(port, started)?;
@@ -208,6 +235,12 @@ impl Formatter {
             crate::log!("formatting skipped: nothing to fix");
             return text.to_string();
         }
+        self.rewrite(model, text, vocabulary)
+    }
+
+    /// Asks the model, whatever the dictation looks like.
+    fn rewrite(&self, model: &Path, text: &str, vocabulary: &str) -> String {
+        *self.last_used.lock().unwrap() = Instant::now();
         let started = Instant::now();
         match self.ask(model, text, vocabulary) {
             Ok(out) if accept(text, &out) => {
@@ -226,14 +259,19 @@ impl Formatter {
     }
 
     fn ask(&self, model: &Path, text: &str, vocabulary: &str) -> Result<String> {
+        // Generous for long dictations; a stuck server shouldn't hold a paste back for long.
+        let timeout = Duration::from_millis(3_000 + 25 * words(text).len() as u64).min(Duration::from_secs(12));
+        let out = self.send(model, request_body(text, vocabulary, 1024), timeout)?;
+        *self.warmed.lock().unwrap() = Some(vocabulary.to_string());
+        Ok(tidy(&out))
+    }
+
+    fn send(&self, model: &Path, body: serde_json::Value, timeout: Duration) -> Result<String> {
         let port = self.ensure_started(model)?;
         let ready = self.server.lock().unwrap().as_ref().is_some_and(|s| s.ready);
         if !ready {
             self.wait_ready(port, Instant::now())?;
         }
-        let body = request_body(text, vocabulary);
-        // Generous for long dictations; a stuck server shouldn't hold a paste back for long.
-        let timeout = Duration::from_millis(3_000 + 25 * words(text).len() as u64).min(Duration::from_secs(12));
         let client = reqwest::blocking::Client::builder().timeout(timeout).build()?;
         let response: serde_json::Value = client
             .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
@@ -245,10 +283,11 @@ impl Formatter {
         let out = response["choices"][0]["message"]["content"]
             .as_str()
             .ok_or_else(|| anyhow!("no text in the answer"))?;
-        Ok(tidy(out))
+        Ok(out.to_string())
     }
 
     pub fn stop(&self) {
+        *self.warmed.lock().unwrap() = None;
         if let Some(mut s) = self.server.lock().unwrap().take() {
             let _ = s.child.kill();
             let _ = s.child.wait();
@@ -259,7 +298,67 @@ impl Formatter {
     }
 }
 
-fn request_body(text: &str, vocabulary: &str) -> serde_json::Value {
+/// Formats a long dictation while it's still being spoken, so that when you
+/// stop only the last paragraph is left to do.
+///
+/// Pieces of text come in as `live.rs` writes them down. Once enough is
+/// waiting, it's formatted, and every paragraph but the last is kept as is;
+/// the last stays open because what you say next may still belong to it (or
+/// correct it). Corrections and paragraphs are local, so a paragraph that's
+/// done doesn't need to see the rest.
+#[derive(Default, Clone)]
+pub struct Rolling {
+    /// Formatted paragraphs that won't change.
+    done: Vec<String>,
+    /// Text that hasn't been settled: the last formatted paragraph plus new pieces.
+    open: String,
+}
+
+impl Rolling {
+    /// Adds a piece of (cleaned) text without formatting it: for a piece
+    /// written down after you stopped, which `finish` formats anyway.
+    pub fn push(&mut self, piece: &str) {
+        if !piece.trim().is_empty() {
+            if !self.open.is_empty() {
+                self.open.push(' ');
+            }
+            self.open.push_str(piece.trim());
+        }
+    }
+
+    /// Adds a piece of (cleaned) text, formatting if enough is waiting.
+    pub fn add(&mut self, model: &Path, piece: &str, vocabulary: &str) {
+        self.push(piece);
+        let sentences = self.open.split(['.', '?', '!']).filter(|s| !s.trim().is_empty()).count();
+        if sentences < PARAGRAPH_SENTENCES + 2 {
+            return;
+        }
+        let formatted = FORMATTER.rewrite(model, &self.open, vocabulary);
+        let mut paragraphs: Vec<String> = formatted.split("\n\n").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        if paragraphs.len() > 1 {
+            self.open = paragraphs.pop().unwrap_or_default();
+            crate::log!("rolling: {} paragraph(s) done", paragraphs.len());
+            self.done.extend(paragraphs);
+        }
+    }
+
+    /// The whole dictation, with `tail` (the last words, cleaned) added.
+    pub fn finish(mut self, model: &Path, tail: &str, vocabulary: &str) -> String {
+        self.push(tail);
+        let last = if self.done.is_empty() {
+            FORMATTER.format(model, &self.open, vocabulary)
+        } else if words(&self.open).len() < MIN_WORDS {
+            self.open.clone()
+        } else {
+            FORMATTER.rewrite(model, &self.open, vocabulary)
+        };
+        self.done.push(last);
+        self.done.retain(|p| !p.trim().is_empty());
+        self.done.join("\n\n")
+    }
+}
+
+fn request_body(text: &str, vocabulary: &str, max_tokens: u32) -> serde_json::Value {
     let mut system = INSTRUCTIONS.to_string();
     let terms: Vec<&str> = vocabulary.split([',', '\n']).map(str::trim).filter(|w| !w.is_empty()).collect();
     if !terms.is_empty() {
@@ -276,7 +375,7 @@ fn request_body(text: &str, vocabulary: &str) -> serde_json::Value {
     json!({
         "messages": messages,
         "temperature": 0,
-        "max_tokens": 1024,
+        "max_tokens": max_tokens,
         "cache_prompt": true,
         "chat_template_kwargs": {"enable_thinking": false},
     })
@@ -295,10 +394,17 @@ const FILLER_CUES: &[&str] = &["you know"];
 /// A sentence this long without a comma probably needs punctuation.
 const RUN_ON_WORDS: usize = 25;
 
+/// Sentences from which a dictation gets paragraphs.
+const PARAGRAPH_SENTENCES: usize = 4;
+
 /// Does the dictation have anything the model would fix? Whisper already
-/// punctuates fluent speech well, and skipping the model then is the biggest
-/// speed win: most dictations paste straight away.
+/// punctuates short, fluent speech well, and skipping the model then is the
+/// biggest speed win: most short dictations paste straight away.
 fn needs_rewrite(text: &str) -> bool {
+    let sentences = text.split(['.', '?', '!']).filter(|s| !s.trim().is_empty()).count();
+    if sentences >= PARAGRAPH_SENTENCES {
+        return true;
+    }
     let all = words(text);
     let padded = format!(" {} ", all.join(" "));
     let has = |cue: &&str| padded.contains(&format!(" {cue} "));
@@ -322,7 +428,7 @@ fn needs_rewrite(text: &str) -> bool {
 }
 
 /// Strips what a model sometimes wraps its answer in, and joins lines it
-/// broke for no reason: only list items get a line of their own.
+/// broke for no reason: paragraphs (a blank line) and list items keep theirs.
 fn tidy(out: &str) -> String {
     let mut s = out.trim();
     s = s.strip_prefix("<dictation>").unwrap_or(s);
@@ -331,11 +437,18 @@ fn tidy(out: &str) -> String {
     let s = if s.len() > 1 && s.starts_with('"') && s.ends_with('"') { &s[1..s.len() - 1] } else { s };
     let s = s.replace("**", "");
     let mut joined = String::new();
-    for line in s.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    let mut blank = false;
+    for line in s.lines().map(str::trim) {
+        if line.is_empty() {
+            blank = true;
+            continue;
+        }
         if !joined.is_empty() {
-            joined.push(if line.starts_with("- ") { '\n' } else { ' ' });
+            let item = line.starts_with("- ") || line.split_once(". ").is_some_and(|(n, _)| n.parse::<u32>().is_ok());
+            joined.push_str(if blank { "\n\n" } else if item { "\n" } else { " " });
         }
         joined.push_str(line);
+        blank = false;
     }
     joined
 }
@@ -417,7 +530,9 @@ mod tests {
 
     #[test]
     fn keeps_line_breaks_only_for_list_items() {
-        assert_eq!(tidy("Still to do.  \nTry it yourself.  \n\nLists."), "Still to do. Try it yourself. Lists.");
+        assert_eq!(tidy("Still to do.  \nTry it yourself.  \nLists."), "Still to do. Try it yourself. Lists.");
+        assert_eq!(tidy("One point.\n\n\nAnother point.\nSame paragraph."), "One point.\n\nAnother point. Same paragraph.");
+        assert_eq!(tidy("Steps:\n1. Plan\n2. Build"), "Steps:\n1. Plan\n2. Build");
         assert_eq!(tidy("We need:\n- Flour\n- **Eggs**"), "We need:\n- Flour\n- Eggs");
     }
 
@@ -441,7 +556,7 @@ mod tests {
 
     #[test]
     fn puts_dictionary_terms_in_the_instructions() {
-        let body = request_body("call aisha about utter", "Aisha, Utter\nTauri");
+        let body = request_body("call aisha about utter", "Aisha, Utter\nTauri", 1024);
         let system = body["messages"][0]["content"].as_str().unwrap();
         assert!(system.ends_with("misheard as one of them: Aisha, Utter, Tauri."));
         let last = body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();

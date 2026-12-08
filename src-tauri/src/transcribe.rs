@@ -36,7 +36,10 @@ impl Engine {
     }
 
     /// `audio` must be 16 kHz mono. `language` is a code like "en", or "auto".
-    pub fn transcribe(&self, audio: &[f32], language: &str, vocabulary: &str) -> Result<String> {
+    /// `previous` is what came just before this audio in the same dictation
+    /// (when a long dictation is transcribed piece by piece), so Whisper
+    /// carries on the sentence and its style.
+    pub fn transcribe(&self, audio: &[f32], language: &str, vocabulary: &str, previous: &str) -> Result<String> {
         let guard = self.ctx.lock().unwrap();
         let ctx = guard.as_ref().ok_or_else(|| anyhow!("The speech model isn't loaded yet"))?;
         let mut state = ctx
@@ -63,11 +66,17 @@ impl Engine {
             let frames = ((seconds * 50.0).ceil() as i32 + 128).max(768).min(1500);
             params.set_audio_ctx(frames);
         }
-        let prompt = if vocabulary.trim().is_empty() {
+        let mut prompt = if vocabulary.trim().is_empty() {
             STYLE_PROMPT.to_string()
         } else {
             format!("{STYLE_PROMPT} Words: {vocabulary}.")
         };
+        if !previous.is_empty() {
+            // Whisper reads at most 224 prompt tokens; the last few sentences are plenty.
+            let tail: String = previous.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
+            prompt.push(' ');
+            prompt.push_str(tail.trim());
+        }
         params.set_initial_prompt(&prompt);
 
         state

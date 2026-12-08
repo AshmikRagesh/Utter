@@ -9,7 +9,7 @@ nothing you say leaves your machine.
 
 | Do this | What happens |
 | --- | --- |
-| Hold **fn**, speak, release | An island grows out of the notch while you talk, then your words are pasted at the cursor |
+| Hold **fn**, speak, release | An island grows out of the notch and shows your words as you say them, then the finished text is pasted at the cursor |
 | Double-tap **fn** | Hands-free: keep talking without holding anything, tap **fn** again to finish |
 | **fn** with another key (fn + ←) | A normal shortcut; Utter stays out of the way |
 | **Esc** while talking | Cancels, nothing is pasted |
@@ -48,12 +48,28 @@ switch.
   translation, a summary) is thrown away for the plain text.
 - If the model is slow, missing or fails, you get the plain text. Formatting only ever adds to a
   dictation, never loses it.
-- Only dictations with something to fix go to the model: a correction word (no, sorry, actually,
-  scratch that…), a numbered list, a filler, a stutter, a spelled-out word or a long sentence without
-  punctuation. Everything else pastes straight away; Whisper already punctuates fluent speech well.
-- The model starts loading the moment you press the talk key, adds about 0.3–1.3 s when it runs (on
-  an M5; n-gram speculative decoding copies runs of words from the dictation instead of generating
-  them), and quits after 15 idle minutes to give back its memory (about 3 GB).
+- Dictations of four sentences or more are split into paragraphs, one per point, with a blank line
+  between them.
+- Short dictations go to the model only when there's something to fix: a correction word (no, sorry,
+  actually, scratch that…), a numbered list, a filler, a stutter, a spelled-out word or a long
+  sentence without punctuation. Everything else pastes straight away; Whisper already punctuates
+  fluent speech well.
+- The model starts loading the moment you press the talk key and reads its instructions while you
+  talk, so it adds about 0.3–1.3 s when it runs (on an M5; n-gram speculative decoding copies runs of
+  words from the dictation instead of generating them). It quits after 15 idle minutes to give back
+  its memory (about 3 GB).
+
+### Long dictations
+
+Utter transcribes while you talk (`live.rs`). Every half second it looks at the audio not yet
+written down: at each pause (0.6 s of silence after at least 2 s of speech, or the best gap after
+20 s without one) everything up to the pause is transcribed for good, and in between the unfinished
+part is transcribed as a preview. The island shows both as you speak. Each piece is transcribed with
+the text before it as context.
+
+With smart formatting on, finished paragraphs are formatted while you're still talking
+(`formatter::Rolling`). When you stop, only the last few seconds of audio and the last paragraph are
+left, so a one-minute dictation is ready about as fast as a short one.
 
 ### Only what you said
 
@@ -78,7 +94,7 @@ talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the 
 
 - **Rust (`src-tauri/src/`)**: `audio.rs` mic capture (open only while dictating), `transcribe.rs`
   Whisper large-v3-turbo (5-bit, 574 MB; about 0.8–1.2 s for a sentence on Apple silicon),
-  `vad.rs` voice detection, `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations,
+  `live.rs` transcription while you talk, `vad.rs` voice detection, `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations,
   `formatter.rs` smart formatting
   (runs llama.cpp's `llama-server` on 127.0.0.1 with Qwen3 4B Instruct and checks its answers),
   `model.rs` downloads the models,
@@ -133,6 +149,16 @@ keyboard or paste side effects.
 defaults write app.utter.desktop utter.preview card   # listening | writing | done | card | note | copied
 open /Applications/Utter.app
 defaults delete app.utter.desktop utter.preview         # back to normal
+```
+
+Run real dictations through the whole app from audio files, without a mic or a key: each file is
+played as a hands-free dictation a few seconds after launch, transcribed live, formatted and pasted
+into whatever has focus, and `utter.log` gets the timings.
+
+```bash
+defaults write app.utter.desktop utter.testaudio /tmp/a.wav,/tmp/b.wav
+open /Applications/Utter.app
+defaults delete app.utter.desktop utter.testaudio      # back to the mic (takes effect on relaunch)
 ```
 
 Headless check of the speech pipeline (no mic or hotkey):

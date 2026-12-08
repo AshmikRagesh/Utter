@@ -83,12 +83,17 @@ enum Island {
     static let cardTextInset: CGFloat = 12   // padding inside the panel that holds your words
     static let bodyLineSpacing: CGFloat = 4
     static let maxBodyLines: CGFloat = 6
+    static let liveWidth: CGFloat = 460       // the island while your words show live
+    static let livePadding: CGFloat = 18
+    static let liveLines: CGFloat = 2
 
     static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let actionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     static let keycapFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
     static let bodyFont = NSFont.systemFont(ofSize: 15)
+    static let liveFont = NSFont.systemFont(ofSize: 13.5)
+    static let liveLineSpacing: CGFloat = 3
 }
 
 struct IslandLayout: Equatable {
@@ -145,6 +150,8 @@ final class Controller: ObservableObject {
     @Published private(set) var locked = false
     @Published private(set) var appIcon: NSImage?
     @Published private(set) var cardText = ""
+    /// Your words so far while you talk (and while Utter finishes writing).
+    @Published private(set) var liveText = ""
     /// When this dictation started and stopped, for the timer beside the notch.
     @Published private(set) var talkStarted: Date?
     @Published private(set) var talkEnded: Date?
@@ -223,6 +230,10 @@ final class Controller: ObservableObject {
         case .listening, .writing, .done:
             let top = band + (phase == .done ? Island.drop : Island.waveRow)
             guard let note else {
+                if showsLiveText {
+                    return IslandLayout(size: CGSize(width: max(compact, Island.liveWidth), height: top + liveTextHeight + 12),
+                                        radius: Island.noteRadius, shoulder: Island.shoulder)
+                }
                 return IslandLayout(size: CGSize(width: compact, height: top), radius: Island.compactRadius, shoulder: Island.shoulder)
             }
             let row = noteRow(note)
@@ -257,6 +268,17 @@ final class Controller: ObservableObject {
         let text = Measure.text(note.text, font: font, maxWidth: available)
         let height = max(text.height, note.action == nil ? 16 : 26)
         return NoteRow(textWidth: text.width, width: 2 * Island.notePadding + symbol + text.width + action + keycap, height: height)
+    }
+
+    var showsLiveText: Bool { !liveText.isEmpty && (phase == .listening || phase == .writing) }
+
+    /// One or two lines: the island grows to the second line, then the oldest
+    /// words scroll off the front.
+    var liveTextHeight: CGFloat {
+        let width = Island.liveWidth - 2 * Island.livePadding
+        let line = NSLayoutManager().defaultLineHeight(for: Island.liveFont)
+        let measured = Measure.text(liveText, font: Island.liveFont, maxWidth: width, lineSpacing: Island.liveLineSpacing).height
+        return measured > line * 1.5 ? 2 * line + Island.liveLineSpacing : line
     }
 
     var cardBodyHeight: CGFloat {
@@ -315,6 +337,7 @@ final class Controller: ObservableObject {
         panel?.setInteractive(false)
         panel?.place()
         visible = true
+        liveText = ""
         withAnimation(phase == .idle ? Motion.open : Motion.morph) {
             note = handsFree ? .handsFreeOn : nil
             locked = handsFree
@@ -419,6 +442,15 @@ final class Controller: ObservableObject {
         } else {
             quietSince = nil
             if note == .cantHear { withAnimation(Motion.morph) { note = nil } }
+        }
+    }
+
+    func receiveLive(_ text: String) {
+        guard phase == .listening || phase == .writing else { return }
+        withAnimation(Motion.morph) {
+            liveText = text
+            // Your words take the place of passing hints.
+            if note == .handsFreeHint || note == .handsFreeOn { note = nil }
         }
     }
 
@@ -532,6 +564,7 @@ final class Controller: ObservableObject {
             phase = .idle
             note = nil
             locked = false
+            liveText = ""
         }
         hideWork = after(0.6) { [weak self] in
             guard let self, self.phase == .idle else { return }

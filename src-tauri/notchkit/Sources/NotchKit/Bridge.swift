@@ -52,6 +52,23 @@ public func notch_result(_ text: UnsafePointer<CChar>?) {
     DispatchQueue.main.async { Controller.shared.receiveResult(string) }
 }
 
+/// Your words so far, while you're still talking.
+@_cdecl("notch_live")
+public func notch_live(_ text: UnsafePointer<CChar>?) {
+    let string = text.map { String(cString: $0) } ?? ""
+    DispatchQueue.main.async { Controller.shared.receiveLive(string) }
+}
+
+/// Test mode (see `test_audio` in lib.rs): a hands-free dictation of `seconds`.
+@_cdecl("notch_test_talk")
+public func notch_test_talk(_ seconds: Double) {
+    DispatchQueue.main.async {
+        let controller = Controller.shared
+        controller.beginListening(handsFree: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { controller.finish() }
+    }
+}
+
 @_cdecl("notch_error")
 public func notch_error(_ kind: Int32, _ detail: UnsafePointer<CChar>?) {
     let problem = Problem(rawValue: kind) ?? .transcription

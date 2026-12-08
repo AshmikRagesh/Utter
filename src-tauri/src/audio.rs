@@ -31,6 +31,9 @@ impl Captured {
 pub struct Recording {
     stop_tx: mpsc::Sender<()>,
     handle: JoinHandle<Captured>,
+    /// What's been recorded so far, readable while recording (for live text).
+    buffer: Arc<Mutex<Vec<f32>>>,
+    sample_rate: u32,
 }
 
 impl Recording {
@@ -38,12 +41,13 @@ impl Recording {
     /// `on_level` is called about 60 times a second with a 0..1 loudness value.
     pub fn start(on_level: impl Fn(f32) + Send + 'static) -> Result<Self> {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
+        let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(48_000 * 30)));
+        let shared = buffer.clone();
 
         // cpal streams can't move between threads on macOS, so one thread owns
         // the stream for the whole recording.
         let handle = std::thread::spawn(move || {
-            let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(16_000 * 30)));
             let opened = open_stream(buffer.clone(), on_level);
             let (stream, sample_rate) = match opened {
                 Ok(v) => v,
@@ -52,19 +56,53 @@ impl Recording {
                     return Captured { samples: vec![], sample_rate: WHISPER_RATE, peak: 0.0 };
                 }
             };
-            let _ = ready_tx.send(Ok(()));
+            let _ = ready_tx.send(Ok(sample_rate));
             let _ = stop_rx.recv();
             drop(stream);
-            let samples = std::mem::take(&mut *buffer.lock().unwrap());
-            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-            Captured { samples, sample_rate, peak }
+            finish_capture(&buffer, sample_rate)
         });
 
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Self { stop_tx, handle }),
+            Ok(Ok(sample_rate)) => Ok(Self { stop_tx, handle, buffer: shared, sample_rate }),
             Ok(Err(e)) => Err(anyhow!(e)),
             Err(_) => Err(anyhow!("The microphone didn't start in time")),
         }
+    }
+
+    /// For testing the whole app without talking: plays a WAV file into the
+    /// recording at its real speed, as if it came from the mic, then silence.
+    pub fn from_file(path: &std::path::Path, on_level: impl Fn(f32) + Send + 'static) -> Result<Self> {
+        let (samples, sample_rate) = read_wav(path)?;
+        crate::log!("mic: test audio, {:.1}s at {sample_rate} Hz", samples.len() as f32 / sample_rate as f32);
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(samples.len())));
+        let shared = buffer.clone();
+        let handle = std::thread::spawn(move || {
+            let chunk = (sample_rate / 100) as usize; // 10 ms
+            let started = Instant::now();
+            let mut pos = 0;
+            loop {
+                if stop_rx.try_recv().is_ok() {
+                    break;
+                }
+                let due = (started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
+                while pos + chunk <= due {
+                    let piece: Vec<f32> = (pos..pos + chunk).map(|i| samples.get(i).copied().unwrap_or(0.0)).collect();
+                    let rms = (piece.iter().map(|s| s * s).sum::<f32>() / chunk as f32).sqrt();
+                    buffer.lock().unwrap().extend_from_slice(&piece);
+                    on_level((rms * 6.0).sqrt().min(1.0));
+                    pos += chunk;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            finish_capture(&buffer, sample_rate)
+        });
+        Ok(Self { stop_tx, handle, buffer: shared, sample_rate })
+    }
+
+    /// A way to read the audio while it's still being recorded.
+    pub fn tap(&self) -> Tap {
+        Tap { buffer: self.buffer.clone(), sample_rate: self.sample_rate }
     }
 
     pub fn stop(self) -> Captured {
@@ -75,6 +113,43 @@ impl Recording {
             peak: 0.0,
         })
     }
+}
+
+/// Reads a recording in progress (see `live.rs`).
+#[derive(Clone)]
+pub struct Tap {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    pub sample_rate: u32,
+}
+
+impl Tap {
+    /// The audio recorded from sample `from` on, at the mic's own rate.
+    pub fn samples_from(&self, from: usize) -> Vec<f32> {
+        let buffer = self.buffer.lock().unwrap();
+        buffer.get(from..).map(<[f32]>::to_vec).unwrap_or_default()
+    }
+}
+
+fn finish_capture(buffer: &Mutex<Vec<f32>>, sample_rate: u32) -> Captured {
+    let samples = std::mem::take(&mut *buffer.lock().unwrap());
+    let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    Captured { samples, sample_rate, peak }
+}
+
+/// Mono samples and the sample rate of a WAV file.
+pub fn read_wav(path: &std::path::Path) -> Result<(Vec<f32>, u32)> {
+    let mut reader = hound::WavReader::open(path)?;
+    let spec = reader.spec();
+    let channels = spec.channels.max(1) as usize;
+    let interleaved: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().collect::<Result<_, _>>()?,
+        hound::SampleFormat::Int => {
+            let scale = (1u64 << (spec.bits_per_sample - 1)) as f32;
+            reader.samples::<i32>().map(|s| s.map(|s| s as f32 / scale)).collect::<Result<_, _>>()?
+        }
+    };
+    let mono = interleaved.chunks(channels).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
+    Ok((mono, spec.sample_rate))
 }
 
 fn open_stream(

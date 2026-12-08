@@ -37,6 +37,8 @@ mod ffi {
         ) -> bool;
         pub fn notch_level(value: f32);
         pub fn notch_result(text: *const c_char);
+        pub fn notch_live(text: *const c_char);
+        pub fn notch_test_talk(seconds: f64);
         pub fn notch_error(kind: i32, detail: *const c_char);
         pub fn notch_accessibility_granted() -> bool;
         pub fn notch_microphone_status() -> i32;
@@ -82,6 +84,25 @@ pub fn result(text: &str) {
         ffi::notch_result(c.as_ptr())
     }
     let _ = c;
+}
+
+/// The words so far, while you're still talking (shown in the island).
+pub fn live(text: &str) {
+    let c = c_string(text);
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::notch_live(c.as_ptr())
+    }
+    let _ = c;
+}
+
+/// Test mode: acts as if the talk key were double-tapped (hands-free), and
+/// tapped again after `seconds`.
+pub fn test_talk(seconds: f64) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::notch_test_talk(seconds)
+    }
 }
 
 pub fn problem(kind: Problem, detail: &str) {

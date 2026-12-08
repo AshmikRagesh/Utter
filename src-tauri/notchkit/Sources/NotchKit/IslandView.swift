@@ -38,6 +38,9 @@ struct IslandView: View {
             }
             if phase == .card {
                 CardView(controller: controller).transition(.bloom)
+            } else if controller.note == nil && controller.showsLiveText {
+                LiveTextView(text: controller.liveText, height: controller.liveTextHeight)
+                    .transition(.bloom)
             } else if let note = controller.note {
                 NoteRowView(note: note, row: controller.noteRow(note)) { controller.perform($0) }
                     .padding(.top, 2)
@@ -73,6 +76,27 @@ struct IslandView: View {
             .padding(.trailing, Island.wingInset + 1)
             .frame(width: Island.wing, alignment: .trailing)
         }
+    }
+}
+
+/// Your words as you say them: the latest two lines, the oldest words
+/// sliding off the front.
+struct LiveTextView: View {
+    let text: String
+    let height: CGFloat
+
+    var body: some View {
+        Text(text)
+            .font(Font(Island.liveFont))
+            .lineSpacing(Island.liveLineSpacing)
+            .foregroundStyle(.white.opacity(0.9))
+            .lineLimit(2)
+            .truncationMode(.head)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: height, alignment: .bottomLeading)
+            .padding(.horizontal, Island.livePadding)
+            .padding(.top, 2)
+            .animation(nil, value: text)
     }
 }
 

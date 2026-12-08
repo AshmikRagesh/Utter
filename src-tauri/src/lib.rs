@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod cleanup;
 pub mod formatter;
+pub mod live;
 pub mod log;
 pub mod model;
 pub mod notch;
@@ -54,7 +55,8 @@ struct Entry {
 enum Rec {
     None,
     Starting { stop: Option<bool> },
-    Running(audio::Recording),
+    /// Recording, with the thread that transcribes as you talk.
+    Running(audio::Recording, Option<live::Session>),
 }
 
 /// A shortcut, as KeyTap.swift reads and records it: a keycode, generic
@@ -183,6 +185,49 @@ fn app() -> &'static AppHandle {
     APP.get().expect("app not ready")
 }
 
+fn state() -> &'static AppState {
+    app().state::<AppState>().inner()
+}
+
+/// Test mode (`defaults write app.utter.desktop utter.testaudio /path/a.wav,/path/b.wav`,
+/// then launch Utter): the mic plays these files instead, one per dictation,
+/// so the whole app can be checked without talking. See the README.
+fn test_files() -> &'static [std::path::PathBuf] {
+    static FILES: OnceLock<Vec<std::path::PathBuf>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        let out = std::process::Command::new("defaults").args(["read", "app.utter.desktop", "utter.testaudio"]).output();
+        let list = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        list.trim().split(',').map(str::trim).filter(|f| !f.is_empty()).map(std::path::PathBuf::from).collect()
+    })
+}
+
+static TEST_INDEX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The test file for this dictation, in test mode.
+fn test_audio() -> Option<std::path::PathBuf> {
+    let files = test_files();
+    files.get(TEST_INDEX.load(std::sync::atomic::Ordering::SeqCst) % files.len().max(1)).cloned()
+}
+
+/// Plays each test file as one hands-free dictation, a few seconds apart.
+fn run_test_dictations() {
+    if test_files().is_empty() {
+        return;
+    }
+    std::thread::spawn(|| {
+        for (i, file) in test_files().iter().enumerate() {
+            TEST_INDEX.store(i, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            let seconds = audio::read_wav(file).map(|(s, rate)| s.len() as f64 / rate as f64).unwrap_or(3.0);
+            log!("test: dictating {}", file.display());
+            notch::test_talk(seconds + 0.6);
+            // Its length, then time for the text to arrive and the island to close.
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds + 12.0));
+        }
+        log!("test: done");
+    });
+}
+
 fn set_phase(phase: Phase) {
     let _ = app().emit("phase", phase);
 }
@@ -221,7 +266,7 @@ extern "C" fn on_start() {
     }
     // Load the formatting model while you talk, so it's ready when you stop.
     if let Some(model) = formatting_model(app()) {
-        formatter::FORMATTER.prepare(model);
+        formatter::FORMATTER.prepare(model, state.vocabulary.lock().unwrap().clone());
     }
     let cold = {
         let mut used = state.whisper_used.lock().unwrap();
@@ -232,23 +277,32 @@ extern "C" fn on_start() {
     if cold {
         std::thread::spawn(|| {
             let started = Instant::now();
-            let _ = app().state::<AppState>().engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "");
+            let _ = app().state::<AppState>().engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "", "");
             log!("warmed Whisper up in {} ms", started.elapsed().as_millis());
         });
     }
 
     std::thread::spawn(|| {
         let state = app().state::<AppState>();
-        let started = audio::Recording::start(notch::level);
+        let started = match test_audio() {
+            Some(file) => audio::Recording::from_file(&file, notch::level),
+            None => audio::Recording::start(notch::level),
+        };
         let mut rec = state.rec.lock().unwrap();
         match started {
             Ok(recording) => match std::mem::replace(&mut *rec, Rec::None) {
                 Rec::Starting { stop: Some(transcribe) } => {
                     drop(rec);
-                    finish(recording.stop(), transcribe);
+                    finish(recording.stop(), live::Progress::default(), transcribe, Instant::now());
                 }
                 _ => {
-                    *rec = Rec::Running(recording);
+                    let context = live::Context {
+                        language: state.language.lock().unwrap().clone(),
+                        vocabulary: state.vocabulary.lock().unwrap().clone(),
+                        format_model: formatting_model(app()),
+                    };
+                    let session = live::Session::start(recording.tap(), context, notch::live);
+                    *rec = Rec::Running(recording, Some(session));
                     drop(rec);
                     set_phase(Phase::Recording);
                 }
@@ -263,13 +317,17 @@ extern "C" fn on_start() {
 }
 
 extern "C" fn on_stop(transcribe: bool) {
+    let stopped = Instant::now();
     log!("stop (transcribe: {transcribe})");
     let state = app().state::<AppState>();
     let mut rec = state.rec.lock().unwrap();
     match std::mem::replace(&mut *rec, Rec::None) {
-        Rec::Running(recording) => {
+        Rec::Running(recording, session) => {
             drop(rec);
-            finish(recording.stop(), transcribe);
+            // The live thread stops after the piece it's on; what it wrote down
+            // for good doesn't need transcribing again.
+            let progress = session.map(live::Session::finish).unwrap_or_default();
+            finish(recording.stop(), progress, transcribe, stopped);
         }
         Rec::Starting { .. } => *rec = Rec::Starting { stop: Some(transcribe) },
         Rec::None => {
@@ -281,18 +339,23 @@ extern "C" fn on_stop(transcribe: bool) {
     }
 }
 
-fn finish(captured: audio::Captured, transcribe: bool) {
+/// `stopped` is when you let go of the key, for the log's timing.
+fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool, stopped: Instant) {
     log!(
-        "captured {:.2}s at {} Hz, peak {:.4}",
+        "captured {:.2}s at {} Hz, peak {:.4}, {:.2}s already written down",
         captured.seconds(),
         captured.sample_rate,
-        captured.peak
+        captured.peak,
+        progress.committed as f32 / captured.sample_rate.max(1) as f32
     );
     if !transcribe {
         set_phase(Phase::Idle);
         return;
     }
-    if captured.seconds() < MIN_SECONDS || captured.peak < SILENCE_PEAK {
+    let state = state();
+    // Without the voice detector, fall back to a loudness check.
+    let too_quiet = !state.vad.is_loaded() && captured.peak < SILENCE_PEAK;
+    if progress.text.is_empty() && (captured.seconds() < MIN_SECONDS || too_quiet || captured.peak == 0.0) {
         log!(
             "skipped: {}",
             if captured.peak == 0.0 { "the mic delivered pure silence (access blocked?)" } else { "too short or too quiet" }
@@ -303,62 +366,81 @@ fn finish(captured: audio::Captured, transcribe: bool) {
     }
     set_phase(Phase::Transcribing);
     std::thread::spawn(move || {
-        let state = app().state::<AppState>();
         let started = Instant::now();
         let audio_seconds = captured.seconds();
-        let mut pcm = audio::resample_to_16k(&captured.samples, captured.sample_rate);
-        // Nobody spoke (noise, typing, a breath): paste nothing rather than let
-        // Whisper make something up. Otherwise drop the silence around the speech.
+        let language = state.language.lock().unwrap().clone();
+        let vocabulary = state.vocabulary.lock().unwrap().clone();
+        // Only the audio after the last committed piece is left.
+        let rest = captured.samples.get(progress.committed..).unwrap_or_default();
+        let mut pcm = audio::resample_to_16k(rest, captured.sample_rate);
+        // Nobody spoke (noise, typing, a breath): transcribe nothing rather than
+        // let Whisper make something up. Otherwise drop the silence around the speech.
+        let mut speech = true;
         if state.vad.is_loaded() {
             match state.vad.speech(&pcm) {
-                Ok(Some(range)) => {
-                    log!("speech {:.2}–{:.2}s of {:.2}s", range.start as f32 / 16e3, range.end as f32 / 16e3, pcm.len() as f32 / 16e3);
-                    pcm = pcm[range].to_vec();
-                }
-                Ok(None) => {
-                    log!("skipped: no speech detected");
-                    set_phase(Phase::Idle);
-                    notch::result("");
-                    return;
-                }
+                Ok(Some(range)) => pcm = pcm[range].to_vec(),
+                Ok(None) => speech = false,
                 Err(e) => log!("{e:#}"),
             }
         }
-        let pcm = audio::pad_for_whisper(pcm);
-        let language = state.language.lock().unwrap().clone();
-        let vocabulary = state.vocabulary.lock().unwrap().clone();
-
-        *state.whisper_used.lock().unwrap() = Instant::now();
-        match state.engine.transcribe(&pcm, &language, &vocabulary) {
-            Ok(raw) => {
-                let mut text = cleanup::clean(&raw);
-                log!(
-                    "transcribed {:.2}s in {} ms: {} chars raw, {} after cleanup",
-                    audio_seconds,
-                    started.elapsed().as_millis(),
-                    raw.chars().count(),
-                    text.chars().count()
-                );
-                if let Some(model) = formatting_model(app()).filter(|_| !text.is_empty()) {
-                    text = formatter::FORMATTER.format(&model, &text, &vocabulary);
+        let rest_seconds = pcm.len() as f32 / 16e3;
+        let mut raw = progress.text.clone();
+        let mut last = String::new();
+        if speech {
+            *state.whisper_used.lock().unwrap() = Instant::now();
+            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &language, &vocabulary, &progress.text) {
+                Ok(text) => {
+                    last = text.trim().to_string();
+                    if !raw.is_empty() && !last.is_empty() {
+                        raw.push(' ');
+                    }
+                    raw.push_str(&last);
                 }
-                notch::result(&text);
-                if !text.is_empty() {
-                    let entry = Entry {
-                        text,
-                        at_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64,
-                        audio_seconds,
-                        took_ms: started.elapsed().as_millis() as u64,
-                    };
-                    let mut history = state.history.lock().unwrap();
-                    history.insert(0, entry.clone());
-                    history.truncate(MAX_HISTORY);
-                    store::save(app(), store::HISTORY, &*history);
-                    drop(history);
-                    let _ = app().emit("transcript", entry);
+                Err(e) => {
+                    notch::problem(notch::Problem::Transcription, &e.to_string());
+                    set_phase(Phase::Idle);
+                    return;
                 }
             }
-            Err(e) => notch::problem(notch::Problem::Transcription, &e.to_string()),
+        }
+        if raw.is_empty() {
+            log!("skipped: no speech detected");
+            set_phase(Phase::Idle);
+            notch::result("");
+            return;
+        }
+        let mut text = cleanup::clean(&raw);
+        log!(
+            "transcribed the last {:.2}s of {:.2}s in {} ms: {} chars raw, {} after cleanup",
+            rest_seconds,
+            audio_seconds,
+            started.elapsed().as_millis(),
+            raw.chars().count(),
+            text.chars().count()
+        );
+        if let Some(model) = formatting_model(app()).filter(|_| !text.is_empty()) {
+            text = if progress.text.is_empty() {
+                formatter::FORMATTER.format(&model, &text, &vocabulary)
+            } else {
+                // Most of a long dictation was formatted while you talked.
+                progress.rolling.finish(&model, &cleanup::clean(&last), &vocabulary)
+            };
+        }
+        log!("ready {} ms after you stopped", stopped.elapsed().as_millis());
+        notch::result(&text);
+        if !text.is_empty() {
+            let entry = Entry {
+                text,
+                at_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64,
+                audio_seconds,
+                took_ms: started.elapsed().as_millis() as u64,
+            };
+            let mut history = state.history.lock().unwrap();
+            history.insert(0, entry.clone());
+            history.truncate(MAX_HISTORY);
+            store::save(app(), store::HISTORY, &*history);
+            drop(history);
+            let _ = app().emit("transcript", entry);
         }
         set_phase(Phase::Idle);
     });
@@ -392,7 +474,7 @@ fn load_model_in_background(app: &AppHandle) {
                 // The first run on the GPU compiles its shaders (~1 s). Do it
                 // now on silence, so the first real dictation is fast.
                 let warm = Instant::now();
-                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "");
+                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "", "");
                 log!("warmed up in {} ms", warm.elapsed().as_millis());
                 let _ = app.emit("model-ready", true);
             }
@@ -653,6 +735,7 @@ pub fn run() {
             notch::setup(on_start, on_stop, HOLD_MS);
             notch::set_shortcuts(&serde_json::to_string(&shortcuts).unwrap_or_default());
             load_model_in_background(app.handle());
+            run_test_dictations();
             build_tray(app, &shortcuts)?;
             Ok(())
         })
