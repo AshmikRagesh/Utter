@@ -1,15 +1,14 @@
 //! Headless check of the speech pipeline (no mic, no hotkey):
-//!   cargo run --release --example transcribe -- <model.bin> <audio.wav> [language]
+//!   cargo run --release --example transcribe -- <model.bin> <audio.wav>... [language]
+//!
+//! With UTTER_FORMAT_MODEL (the .gguf) and UTTER_LLAMA_SERVER (the binary from
+//! scripts/build-llama-server.sh) set, it also runs smart formatting.
 
+use std::path::Path;
 use std::time::Instant;
 
-fn main() {
-    let mut args = std::env::args().skip(1);
-    let model = args.next().expect("model path");
-    let wav = args.next().expect("wav path");
-    let language = args.next().unwrap_or_else(|| "auto".into());
-
-    let mut reader = hound::WavReader::open(&wav).expect("open wav");
+fn read_wav(wav: &str) -> (Vec<f32>, u32) {
+    let mut reader = hound::WavReader::open(wav).expect("open wav");
     let spec = reader.spec();
     let channels = spec.channels as usize;
     let interleaved: Vec<f32> = match spec.sample_format {
@@ -19,24 +18,40 @@ fn main() {
             reader.samples::<i32>().map(|s| s.unwrap() as f32 / scale).collect()
         }
     };
-    let mono: Vec<f32> = interleaved
-        .chunks(channels)
-        .map(|f| f.iter().sum::<f32>() / f.len() as f32)
-        .collect();
+    let mono = interleaved.chunks(channels).map(|f| f.iter().sum::<f32>() / f.len() as f32).collect();
+    (mono, spec.sample_rate)
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let model = args.next().expect("model path");
+    let (wavs, rest): (Vec<String>, Vec<String>) = args.partition(|a| a.ends_with(".wav"));
+    let language = rest.into_iter().next().unwrap_or_else(|| "auto".into());
+    let format_model = std::env::var_os("UTTER_FORMAT_MODEL").map(std::path::PathBuf::from);
+    let formatter = &utter_lib::formatter::FORMATTER;
 
     let engine = utter_lib::transcribe::Engine::default();
     let t = Instant::now();
-    engine.load(std::path::Path::new(&model)).expect("load model");
-    let load_ms = t.elapsed().as_millis();
+    engine.load(Path::new(&model)).expect("load model");
+    println!("load:    {} ms", t.elapsed().as_millis());
+    if let Some(m) = &format_model {
+        formatter.prepare(m.clone());
+    }
 
-    let pcm = utter_lib::audio::pad_for_whisper(utter_lib::audio::resample_to_16k(&mono, spec.sample_rate));
-    let t = Instant::now();
-    let raw = engine.transcribe(&pcm, &language, "").expect("transcribe");
-    let took = t.elapsed().as_millis();
-
-    println!("audio:   {:.1}s at {} Hz", mono.len() as f32 / spec.sample_rate as f32, spec.sample_rate);
-    println!("load:    {load_ms} ms");
-    println!("whisper: {took} ms");
-    println!("raw:     {raw}");
-    println!("clean:   {}", utter_lib::cleanup::clean(&raw));
+    for wav in &wavs {
+        let (mono, rate) = read_wav(wav);
+        let pcm = utter_lib::audio::pad_for_whisper(utter_lib::audio::resample_to_16k(&mono, rate));
+        let t = Instant::now();
+        let raw = engine.transcribe(&pcm, &language, "").expect("transcribe");
+        println!("\n{wav}: {:.1}s audio, whisper {} ms", mono.len() as f32 / rate as f32, t.elapsed().as_millis());
+        println!("raw:     {raw}");
+        let clean = utter_lib::cleanup::clean(&raw);
+        println!("clean:   {clean}");
+        if let Some(m) = &format_model {
+            let t = Instant::now();
+            let formatted = formatter.format(m, &clean, "");
+            println!("format:  {} ms\n{formatted}", t.elapsed().as_millis());
+        }
+    }
+    formatter.stop();
 }

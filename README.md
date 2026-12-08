@@ -33,7 +33,23 @@ The Utter window has three pages:
   Until setup is done, a checklist (model, microphone, Accessibility, freeing up fn) takes the place
   of the tip.
 - **Dictionary**: names, brands and jargon Utter should spell right.
-- **Settings**: language, shortcuts, permissions, the speech model, clearing history.
+- **Settings**: language, smart formatting, shortcuts, permissions, the speech model, clearing history.
+
+### Smart formatting
+
+Optional, free and offline: a small language model on the Mac rewrites each dictation as written
+text. It adds punctuation and sentence breaks, keeps only your corrections ("at 5, no, 6" → "at 6"),
+drops fillers like "you know", turns spoken lists into bullet points and spells your Dictionary words
+right. Settings → Dictation → Smart formatting downloads the model once (2.5 GB), then it's an on/off
+switch.
+
+- It never answers or follows what you say: "can you explain photosynthesis" is written down, not
+  explained. Every result is checked, and anything that isn't a faithful rewrite (an answer, a
+  translation, a summary) is thrown away for the plain text.
+- If the model is slow, missing or fails, you get the plain text. Formatting only ever adds to a
+  dictation, never loses it.
+- It starts loading the moment you press the talk key, adds about 0.1–1.5 s after you stop (on an M5),
+  and quits after 15 idle minutes to give back its memory (about 3 GB).
 
 ⌘1, ⌘2 and ⌘3 switch pages. Dictations and settings are saved in
 `~/Library/Application Support/app.utter.desktop/` (`history.json`, `settings.json`) and never
@@ -44,12 +60,16 @@ leave the Mac.
 ```
 talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the GPU (Rust, whisper-rs/Metal)
         │                                                        │
-        └─ notch island UI (SwiftUI) ◀── level / text / problem ─┘──▶ paste (clipboard + ⌘V, restored after)
+        └─ notch island UI (SwiftUI) ◀── level / text / problem ─┘──▶ cleanup ─▶ smart formatting (optional)
+                                                                                      │
+                                                                    paste (clipboard + ⌘V, restored after) ◀─┘
 ```
 
 - **Rust (`src-tauri/src/`)**: `audio.rs` mic capture (open only while dictating), `transcribe.rs`
   Whisper large-v3-turbo (5-bit, 574 MB; about 0.8–1.2 s for a sentence on Apple silicon),
-  `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations, `model.rs` downloads the model,
+  `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations, `formatter.rs` smart formatting
+  (runs llama.cpp's `llama-server` on 127.0.0.1 with Qwen3 4B Instruct and checks its answers),
+  `model.rs` downloads the models,
   `notch.rs` is the bridge to Swift, `log.rs` the diagnostic log.
 - **Swift (`src-tauri/notchkit/`)**: compiled by `build.rs` with `swiftc` into a static library.
   `KeyTap.swift` hold / double-tap / hands-free / cancel keys and recording new shortcuts,
@@ -62,7 +82,12 @@ talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the 
   `api.ts` the bridge to Rust, `mock.ts` sample data for designing in a browser.
 - **Saving (`src-tauri/src/store.rs`)**: history and settings as JSON, written atomically.
 
-The model downloads once into `~/Library/Application Support/app.utter.desktop/models/`.
+The models download once into `~/Library/Application Support/app.utter.desktop/models/`.
+
+Smart formatting runs in its own process because llama.cpp and whisper.cpp each bundle a copy of
+ggml, which can't be linked into one binary. `llama-server` is built from source by
+`scripts/build-llama-server.sh` (llama.cpp tag pinned in the script, Metal shaders built in, only
+system libraries) into `src-tauri/binaries/`, and Tauri copies it into the app (`externalBin`).
 
 ## Develop
 
@@ -72,6 +97,7 @@ Needs Rust (`brew install rustup && rustup default stable`), Node.js, cmake and 
 export PATH=/opt/homebrew/opt/rustup/bin:$PATH
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk   # see note below
 npm install
+./scripts/build-llama-server.sh      # once (about a minute): the smart formatting engine
 npm run tauri build -- --bundles app
 osascript -e 'quit app "Utter"'; rm -rf /Applications/Utter.app
 ditto src-tauri/target/release/bundle/macos/Utter.app /Applications/Utter.app && open /Applications/Utter.app
@@ -80,7 +106,7 @@ ditto src-tauri/target/release/bundle/macos/Utter.app /Applications/Utter.app &&
 Other checks:
 
 ```bash
-cd src-tauri && cargo test --release --lib     # cleanup rule tests
+cd src-tauri && cargo test --release --lib     # cleanup rules and formatter checks
 tail -f ~/Library/Logs/Utter/utter.log         # what happened, with timings (never what was said)
 ```
 
@@ -104,6 +130,15 @@ say -o /tmp/t.aiff "Um, hello there, this is a test."
 afconvert -f WAVE -d LEI16@48000 /tmp/t.aiff /tmp/t.wav
 cd src-tauri && cargo run --release --example transcribe -- \
   ~/Library/Application\ Support/app.utter.desktop/models/ggml-large-v3-turbo-q5_0.bin /tmp/t.wav en
+```
+
+Add smart formatting to that check (several .wav files can be given at once):
+
+```bash
+M=~/Library/Application\ Support/app.utter.desktop/models
+UTTER_LLAMA_SERVER=$PWD/binaries/llama-server-aarch64-apple-darwin \
+UTTER_FORMAT_MODEL="$M/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" \
+  cargo run --release --example transcribe -- "$M/ggml-large-v3-turbo-q5_0.bin" /tmp/t.wav en
 ```
 
 ### App icon
@@ -161,4 +196,6 @@ npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/
 ## Credits
 
 Speech recognition by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) using
-OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT).
+OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT). Smart formatting by
+[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
+[Qwen3 4B Instruct 2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) (Apache 2.0).

@@ -29,7 +29,7 @@ fn collapse_repeats(input: &str) -> String {
     let mut sentences: Vec<&str> = Vec::new();
     let mut start = 0;
     for (i, c) in input.char_indices() {
-        if matches!(c, '.' | '?' | '!') {
+        if ends_sentence(input, i, c) {
             sentences.push(input[start..=i].trim());
             start = i + c.len_utf8();
         }
@@ -49,6 +49,12 @@ fn collapse_repeats(input: &str) -> String {
         out.push(s);
     }
     out.join(" ")
+}
+
+/// A full stop, question mark or exclamation mark followed by a space or the
+/// end: not the dot in "3.30", "v2.0" or "google.com".
+fn ends_sentence(input: &str, i: usize, c: char) -> bool {
+    matches!(c, '.' | '?' | '!') && input[i + c.len_utf8()..].chars().next().is_none_or(char::is_whitespace)
 }
 
 fn strip_tags(input: &str) -> String {
@@ -120,13 +126,13 @@ fn drop_fillers(input: &str) -> String {
 fn capitalize_sentences(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut at_start = true;
-    for c in input.chars() {
+    for (i, c) in input.char_indices() {
         if at_start && c.is_alphabetic() {
             out.extend(c.to_uppercase());
             at_start = false;
             continue;
         }
-        if matches!(c, '.' | '?' | '!') {
+        if ends_sentence(input, i, c) {
             at_start = true;
         } else if !c.is_whitespace() && !matches!(c, '"' | '\'' | '(' ) {
             at_start = false;
@@ -156,6 +162,12 @@ mod tests {
     fn collapses_repeated_sentences() {
         assert_eq!(clean("Send it to Sam. Send it to Sam. Send it to Sam."), "Send it to Sam.");
         assert_eq!(clean("Yes. No. Yes."), "Yes. No. Yes.");
+    }
+
+    #[test]
+    fn leaves_dots_inside_numbers_and_addresses() {
+        assert_eq!(clean("See you at 3.30pm."), "See you at 3.30pm.");
+        assert_eq!(clean("go to google.com and download v2.0 please"), "Go to google.com and download v2.0 please");
     }
 
     #[test]

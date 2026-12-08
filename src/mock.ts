@@ -47,6 +47,9 @@ let status: Status = {
   user_name: "Alex",
   shortcuts: DEFAULT_SHORTCUTS,
   fn_usage: params.has("setup") || params.has("fn") ? -1 : 0,
+  format_available: true,
+  format_downloaded: !params.has("setup") && !params.has("noformat"),
+  formatting: true,
 };
 
 let stopRecording: ((v: null) => void) | undefined;
@@ -118,6 +121,18 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       emit("model-ready", true);
       return;
     }
+    case "download_format_model": {
+      const total = 2.5e9;
+      for (let done = 0; done <= total; done += total / 40) {
+        emit("format-download-progress", { downloaded: done, total });
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      status = { ...status, format_downloaded: true };
+      return;
+    }
+    case "set_formatting":
+      status = { ...status, formatting: args?.on as boolean };
+      return;
   }
 }
 

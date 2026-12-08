@@ -43,13 +43,29 @@ pub struct Progress {
     pub total: u64,
 }
 
-pub async fn download(app: &AppHandle) -> Result<PathBuf> {
-    let dest = model_path(app);
-    let dir = dest.parent().unwrap().to_path_buf();
-    tokio::fs::create_dir_all(&dir).await?;
-    let partial = dir.join(format!("{MODEL_FILE}.part"));
+/// The smart formatting model, if it's downloaded.
+pub fn format_model(app: &AppHandle) -> Option<PathBuf> {
+    let path = models_dir(app).join(crate::formatter::MODEL_FILE);
+    path.exists().then_some(path)
+}
 
-    let response = reqwest::get(MODEL_URL).await?.error_for_status()?;
+/// Downloads the Whisper model, reporting progress as `download-progress`.
+pub async fn download(app: &AppHandle) -> Result<PathBuf> {
+    download_file(app, MODEL_URL, MODEL_FILE, "download-progress").await
+}
+
+/// Downloads the smart formatting model, reporting progress as `format-download-progress`.
+pub async fn download_format_model(app: &AppHandle) -> Result<PathBuf> {
+    download_file(app, crate::formatter::MODEL_URL, crate::formatter::MODEL_FILE, "format-download-progress").await
+}
+
+async fn download_file(app: &AppHandle, url: &str, file_name: &str, event: &str) -> Result<PathBuf> {
+    let dir = models_dir(app);
+    let dest = dir.join(file_name);
+    tokio::fs::create_dir_all(&dir).await?;
+    let partial = dir.join(format!("{file_name}.part"));
+
+    let response = reqwest::get(url).await?.error_for_status()?;
     let total = response.content_length().unwrap_or(0);
     let mut file = tokio::fs::File::create(&partial).await?;
     let mut stream = response.bytes_stream();
@@ -61,7 +77,7 @@ pub async fn download(app: &AppHandle) -> Result<PathBuf> {
         file.write_all(&chunk).await?;
         downloaded += chunk.len() as u64;
         if last_emit.elapsed() > Duration::from_millis(100) {
-            let _ = app.emit("download-progress", Progress { downloaded, total });
+            let _ = app.emit(event, Progress { downloaded, total });
             last_emit = Instant::now();
         }
     }
@@ -73,6 +89,6 @@ pub async fn download(app: &AppHandle) -> Result<PathBuf> {
         return Err(anyhow!("The download was interrupted. Please try again."));
     }
     tokio::fs::rename(&partial, &dest).await?;
-    let _ = app.emit("download-progress", Progress { downloaded, total });
+    let _ = app.emit(event, Progress { downloaded, total });
     Ok(dest)
 }

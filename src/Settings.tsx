@@ -4,6 +4,7 @@ import {
   fnConflict,
   handsFreeLabel,
   keyLabel,
+  FORMAT_MODEL_GB,
   LANGUAGES,
   MODEL_MB,
   sameShortcut,
@@ -23,6 +24,7 @@ import {
   HistoryIcon,
   KeyboardIcon,
   MicIcon,
+  WandIcon,
 } from "./icons";
 
 type Props = {
@@ -30,12 +32,16 @@ type Props = {
   count: number;
   download: number | null;
   onDownload: () => void;
+  formatDownload: number | null;
+  onFormatDownload: () => void;
+  onFormatting: (on: boolean) => void;
   onLanguage: (code: string) => void;
   onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
 };
 
-export function Settings({ status, count, download, onDownload, onLanguage, onShortcuts, onClear }: Props) {
+export function Settings(props: Props) {
+  const { status, count, download, onDownload, onLanguage, onShortcuts, onClear } = props;
   const [confirming, setConfirming] = useState(false);
   const mic = status.microphone;
   const key = keyLabel(status);
@@ -59,6 +65,9 @@ export function Settings({ status, count, download, onDownload, onLanguage, onSh
             <ChevronDownIcon size={14} />
           </label>
         </Row>
+        {status.format_available && (
+          <FormattingRow status={status} download={props.formatDownload} onDownload={props.onFormatDownload} onChange={props.onFormatting} />
+        )}
       </Group>
 
       <ShortcutsGroup status={status} onChange={onShortcuts} />
@@ -154,6 +163,51 @@ export function Settings({ status, count, download, onDownload, onLanguage, onSh
         Utter 0.1.0 · Speech recognition by whisper.cpp · Nothing you say leaves this Mac
       </p>
     </div>
+  );
+}
+
+/** Smart formatting: download its model once, then switch it on or off. */
+function FormattingRow(props: {
+  status: Status;
+  download: number | null;
+  onDownload: () => void;
+  onChange: (on: boolean) => void;
+}) {
+  const { status, download, onDownload, onChange } = props;
+  const body = status.format_downloaded
+    ? "Adds punctuation, keeps only your corrections (“5, no, 6” → “6”) and turns spoken lists into bullet points. Runs on this Mac."
+    : `Adds punctuation, keeps only your corrections and turns spoken lists into bullet points. A one-time ${FORMAT_MODEL_GB} GB download that runs on this Mac.`;
+  return (
+    <Row Icon={WandIcon} title="Smart formatting" body={body}>
+      {download !== null ? (
+        <Progress value={download} />
+      ) : !status.format_downloaded ? (
+        <button className="btn primary" onClick={onDownload}>
+          Download
+        </button>
+      ) : (
+        <Switch label="Smart formatting" on={status.formatting} onChange={onChange} />
+      )}
+    </Row>
+  );
+}
+
+function Progress({ value }: { value: number }) {
+  return (
+    <div className="progress" role="progressbar" aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
+      <div className="progress-track">
+        <span style={{ width: `${value * 100}%` }} />
+      </div>
+      <span className="progress-pct">{Math.round(value * 100)}%</span>
+    </div>
+  );
+}
+
+function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button className={`switch${on ? " on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}>
+      <span />
+    </button>
   );
 }
 

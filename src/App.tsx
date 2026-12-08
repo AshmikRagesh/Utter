@@ -31,6 +31,7 @@ export default function App() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [page, setPage] = useState<Page>("home");
   const [download, setDownload] = useState<number | null>(null);
+  const [formatDownload, setFormatDownload] = useState<number | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const pendingDeletes = useRef(new Map<number, number>());
@@ -63,6 +64,9 @@ export default function App() {
       on<Entry>("transcript", (entry) => setHistory((h) => [entry, ...h])),
       on<{ downloaded: number; total: number }>("download-progress", (p) =>
         setDownload(p.total ? p.downloaded / p.total : 0),
+      ),
+      on<{ downloaded: number; total: number }>("format-download-progress", (p) =>
+        setFormatDownload(p.total ? p.downloaded / p.total : 0),
       ),
       on<string>("app-error", (text) => showToast({ text, tone: "error" })),
       on("model-ready", () => refresh()),
@@ -107,6 +111,24 @@ export default function App() {
       setDownload(null);
       refresh();
     }
+  };
+
+  const startFormatDownload = async () => {
+    setFormatDownload(0);
+    try {
+      await call("download_format_model");
+      showToast({ text: "Smart formatting is on" });
+    } catch (e) {
+      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
+    } finally {
+      setFormatDownload(null);
+      refresh();
+    }
+  };
+
+  const setFormatting = (on: boolean) => {
+    setStatus((s) => s && { ...s, formatting: on });
+    call("set_formatting", { on });
   };
 
   const unhide = (atMs: number) =>
@@ -210,6 +232,9 @@ export default function App() {
                   count={visible.length}
                   download={download}
                   onDownload={startDownload}
+                  formatDownload={formatDownload}
+                  onFormatDownload={startFormatDownload}
+                  onFormatting={setFormatting}
                   onLanguage={setLanguage}
                   onShortcuts={setShortcuts}
                   onClear={clearHistory}

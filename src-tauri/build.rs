@@ -1,6 +1,7 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_notchkit();
+        check_llama_server();
     }
     tauri_build::build()
 }
@@ -68,4 +69,17 @@ fn build_notchkit() {
             println!("cargo:rustc-link-arg={path}");
         }
     }
+}
+
+/// Smart formatting runs llama.cpp's llama-server, which Tauri copies into the
+/// app (`externalBin` in tauri.conf.json). It's built from source once, by a
+/// script, rather than here: that takes a few minutes and downloads llama.cpp.
+fn check_llama_server() {
+    let triple = std::env::var("TARGET").unwrap();
+    let path = format!("binaries/llama-server-{triple}");
+    println!("cargo:rerun-if-changed={path}");
+    assert!(
+        std::path::Path::new(&path).is_file(),
+        "llama-server is missing. Build it once with scripts/build-llama-server.sh (see README)"
+    );
 }

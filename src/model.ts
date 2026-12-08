@@ -24,6 +24,11 @@ export type Status = {
   shortcuts: Shortcuts;
   /** macOS's own "Press 🌐 key to" setting: 0 do nothing, 1 input source, 2 emoji, 3 dictation, -1 default. */
   fn_usage: number;
+  /** This build can run smart formatting (llama-server is in the app). */
+  format_available: boolean;
+  format_downloaded: boolean;
+  /** Smart formatting is switched on (it runs once its model is downloaded). */
+  formatting: boolean;
 };
 
 /** A key, combo or lone modifier. Matches `Shortcut` in lib.rs and Shortcut.swift. */
@@ -100,6 +105,8 @@ export function setupNeeded(status: Status): boolean {
 }
 
 export const MODEL_MB = 574;
+/** The smart formatting model (Qwen3 4B Instruct, 4-bit). */
+export const FORMAT_MODEL_GB = 2.5;
 
 /** Typing speed used for "time saved": a typical adult types about 40 words a minute. */
 export const TYPING_WPM = 40;

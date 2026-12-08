@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod cleanup;
+pub mod formatter;
 pub mod log;
 pub mod model;
 pub mod notch;
@@ -110,13 +111,15 @@ struct Settings {
     language: String,
     vocabulary: String,
     shortcuts: Option<Shortcuts>,
+    /// Smart formatting (formatter.rs), used once its model is downloaded.
+    formatting: bool,
     #[serde(skip_serializing)]
     hotkey: Option<LegacyHotkey>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: "en".into(), vocabulary: String::new(), shortcuts: None, hotkey: None }
+        Self { language: "en".into(), vocabulary: String::new(), shortcuts: None, formatting: true, hotkey: None }
     }
 }
 
@@ -140,6 +143,7 @@ struct AppState {
     language: Mutex<String>,
     vocabulary: Mutex<String>,
     shortcuts: Mutex<Shortcuts>,
+    formatting: Mutex<bool>,
     model_loading: Mutex<bool>,
     model_name: Mutex<String>,
     user_name: String,
@@ -161,6 +165,10 @@ struct Status {
     shortcuts: Shortcuts,
     /// What macOS does on its own when fn is pressed (see `notch::fn_usage`).
     fn_usage: i32,
+    /// This build has llama-server inside, so smart formatting can work.
+    format_available: bool,
+    format_downloaded: bool,
+    formatting: bool,
 }
 
 fn app() -> &'static AppHandle {
@@ -173,6 +181,12 @@ fn set_phase(phase: Phase) {
 
 fn report_error(message: impl Into<String>) {
     let _ = app().emit("app-error", message.into());
+}
+
+/// The formatting model, when smart formatting is on and can run.
+fn formatting_model(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let on = *app.state::<AppState>().formatting.lock().unwrap();
+    if on && formatter::available() { model::format_model(app) } else { None }
 }
 
 // ---------- called by the Swift notch widget ----------
@@ -196,6 +210,10 @@ extern "C" fn on_start() {
             return;
         }
         *rec = Rec::Starting { stop: None };
+    }
+    // Load the formatting model while you talk, so it's ready when you stop.
+    if let Some(model) = formatting_model(app()) {
+        formatter::FORMATTER.prepare(model);
     }
 
     std::thread::spawn(|| {
@@ -273,7 +291,7 @@ fn finish(captured: audio::Captured, transcribe: bool) {
 
         match state.engine.transcribe(&pcm, &language, &vocabulary) {
             Ok(raw) => {
-                let text = cleanup::clean(&raw);
+                let mut text = cleanup::clean(&raw);
                 log!(
                     "transcribed {:.2}s in {} ms: {} chars raw, {} after cleanup",
                     audio_seconds,
@@ -281,6 +299,9 @@ fn finish(captured: audio::Captured, transcribe: bool) {
                     raw.chars().count(),
                     text.chars().count()
                 );
+                if let Some(model) = formatting_model(app()).filter(|_| !text.is_empty()) {
+                    text = formatter::FORMATTER.format(&model, &text, &vocabulary);
+                }
                 notch::result(&text);
                 if !text.is_empty() {
                     let entry = Entry {
@@ -362,7 +383,25 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         user_name: state.user_name.clone(),
         shortcuts: state.shortcuts.lock().unwrap().clone(),
         fn_usage: notch::fn_usage(),
+        format_available: formatter::available(),
+        format_downloaded: model::format_model(&app).is_some(),
+        formatting: *state.formatting.lock().unwrap(),
     }
+}
+
+#[tauri::command]
+async fn download_format_model(app: AppHandle) -> Result<(), String> {
+    model::download_format_model(&app).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_formatting(app: AppHandle, state: State<AppState>, on: bool) {
+    *state.formatting.lock().unwrap() = on;
+    if !on {
+        formatter::FORMATTER.stop();
+    }
+    save_settings(&app, &state);
 }
 
 #[tauri::command]
@@ -420,6 +459,7 @@ fn save_settings(app: &AppHandle, state: &AppState) {
         language: state.language.lock().unwrap().clone(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         shortcuts: Some(state.shortcuts.lock().unwrap().clone()),
+        formatting: *state.formatting.lock().unwrap(),
         hotkey: None,
     };
     store::save(app, store::SETTINGS, &settings);
@@ -535,6 +575,7 @@ pub fn run() {
             language: Mutex::new("en".into()),
             vocabulary: Mutex::new(String::new()),
             shortcuts: Mutex::new(Shortcuts::default()),
+            formatting: Mutex::new(true),
             model_loading: Mutex::new(false),
             model_name: Mutex::new(String::new()),
             user_name: first_name(),
@@ -552,7 +593,11 @@ pub fn run() {
                     *state.shortcuts.lock().unwrap() = settings.shortcuts();
                     *state.language.lock().unwrap() = settings.language;
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
+                    *state.formatting.lock().unwrap() = settings.formatting;
                 }
+            }
+            if let Ok(dir) = app.path().app_data_dir() {
+                formatter::FORMATTER.setup(&dir);
             }
             let shortcuts = app.state::<AppState>().shortcuts.lock().unwrap().clone();
             #[cfg(target_os = "macos")]
@@ -565,6 +610,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             download_model,
+            download_format_model,
+            set_formatting,
             set_language,
             set_vocabulary,
             set_shortcuts,
@@ -584,6 +631,7 @@ pub fn run() {
         tauri::RunEvent::Reopen { .. } => show_main_window(app),
         tauri::RunEvent::Exit => {
             log!("quitting");
+            formatter::FORMATTER.stop();
             app.state::<AppState>().engine.unload()
         }
         _ => {}
