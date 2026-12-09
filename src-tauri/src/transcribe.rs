@@ -16,17 +16,27 @@ pub struct Heard {
     pub text: String,
     /// The language code it was written down in, like "ml".
     pub language: String,
+    /// The language is beyond doubt (only one to choose from, or a clear
+    /// winner), so the rest of the dictation can skip checking it.
+    pub sure: bool,
 }
 
 #[derive(Default)]
 pub struct Engine {
     ctx: Mutex<Option<WhisperContext>>,
+    /// Kept for telling languages apart, set to look at 15 s of audio
+    /// instead of Whisper's full 30 s window: about twice as quick.
+    detector: Mutex<Option<WhisperState>>,
 }
+
+/// How much audio the language check looks at, in encoder frames (20 ms).
+const DETECT_FRAMES: i32 = 768;
 
 impl Engine {
     /// Free the model (and its GPU memory) before the app exits. Leaving it to
     /// process teardown makes the Metal backend abort.
     pub fn unload(&self) {
+        self.detector.lock().unwrap().take();
         self.ctx.lock().unwrap().take();
     }
 
@@ -39,6 +49,7 @@ impl Engine {
         ctx_params.use_gpu(true);
         let ctx = WhisperContext::new_with_params(model_path, ctx_params)
             .map_err(|e| anyhow!("Couldn't load the speech model: {e:?}"))?;
+        self.detector.lock().unwrap().take();
         *self.ctx.lock().unwrap() = Some(ctx);
         Ok(())
     }
@@ -58,11 +69,18 @@ impl Engine {
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
 
         let packs: Vec<&String> = languages.iter().filter(|c| crate::indic::PACKS.installed(c)).collect();
+        let mut sure = true;
         let (language, state) = match languages {
             [one] => (one.clone(), None),
             _ => {
-                let mut state = new_state()?;
-                let (heard, prob, probs) = whisper_guess(&mut state, audio, threads)?;
+                let (heard, prob, probs) = {
+                    let mut detector = self.detector.lock().unwrap();
+                    if detector.is_none() {
+                        *detector = Some(new_detector(ctx, threads)?);
+                    }
+                    whisper_guess(detector.as_mut().unwrap(), audio, threads)?
+                };
+                let state: Option<WhisperState> = None;
                 if !packs.is_empty() {
                     // Packs decide between your Indian languages; Whisper only
                     // claims what it's sure of (English, or another non-pack
@@ -70,17 +88,21 @@ impl Engine {
                     let whisper_only = languages.iter().any(|c| *c == heard) && !packs.contains(&&heard);
                     if whisper_only && prob >= SURE {
                         crate::log!("language: {heard} (Whisper, {:.0}% sure)", prob * 100.0);
-                        (heard, Some(state))
+                        (heard, state)
                     } else {
                         match choose_pack(audio, &packs, languages, &heard, prob)? {
                             Some(heard) => return Ok(heard),
-                            None => ("en".to_string(), Some(state)),
+                            None => {
+                                sure = prob >= SURE;
+                                ("en".to_string(), state)
+                            }
                         }
                     }
                 } else {
                     let chosen = pick(&heard, languages, |c| whisper_rs::get_lang_id(c).map_or(0.0, |id| probs[id as usize]));
                     crate::log!("language: {chosen} (Whisper's guess {heard}, {:.0}%)", prob * 100.0);
-                    (chosen, Some(state))
+                    sure = prob >= SURE && chosen == heard;
+                    (chosen, state)
                 }
             }
         };
@@ -88,13 +110,13 @@ impl Engine {
             drop(state);
             drop(guard);
             let heard = crate::indic::PACKS.recognize(&language, audio)?;
-            return Ok(Heard { text: heard.text, language });
+            return Ok(Heard { text: heard.text, language, sure });
         }
         if language == "en" && crate::parakeet::active() {
             drop(state);
             drop(guard);
             let text = crate::parakeet::PARAKEET.transcribe(audio, previous)?;
-            return Ok(Heard { text, language });
+            return Ok(Heard { text, language, sure });
         }
         let mut state = match state {
             Some(state) => state,
@@ -148,8 +170,28 @@ impl Engine {
         for segment in state.as_iter() {
             text.push_str(&segment.to_str_lossy().map_err(|e| anyhow!("{e:?}"))?);
         }
-        Ok(Heard { text: text.trim().to_string(), language })
+        Ok(Heard { text: text.trim().to_string(), language, sure })
     }
+}
+
+/// A state for language checks. Whisper only takes its window size from a
+/// transcription, and keeps it: so this one transcribes a second of silence
+/// with the smaller window first.
+fn new_detector(ctx: &WhisperContext, threads: usize) -> Result<WhisperState> {
+    let mut state = ctx.create_state().map_err(|e| anyhow!("Couldn't start transcription: {e:?}"))?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some("en"));
+    params.set_audio_ctx(DETECT_FRAMES);
+    params.set_no_timestamps(true);
+    params.set_single_segment(true);
+    params.set_max_tokens(1);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_special(false);
+    params.set_print_timestamps(false);
+    params.set_n_threads(threads as _);
+    state.full(params, &vec![0.0; 16_000]).map_err(|e| anyhow!("Couldn't start transcription: {e:?}"))?;
+    Ok(state)
 }
 
 /// Whisper's guess at the language of `audio`, how sure it is, and its
@@ -195,7 +237,8 @@ fn choose_pack(audio: &[f32], packs: &[&String], languages: &[String], heard: &s
         scores.join(", "),
         prob * 100.0
     );
-    Ok((!english).then_some(Heard { text: recognized.text, language: code }))
+    let sure = recognized.confidence >= PACK_SURE;
+    Ok((!english).then_some(Heard { text: recognized.text, language: code, sure }))
 }
 
 /// Which of `allowed` to write in, given Whisper's best guess `heard` and

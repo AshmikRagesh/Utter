@@ -88,8 +88,8 @@ enum Island {
     static let liveLines: CGFloat = 2         // your words show as captions, at most this many lines
     static let liveLineSpacing: CGFloat = 3
     static let cantHearAfter: TimeInterval = 6  // quiet this long while listening: "Can't hear you"
-    static let liveWordRate: Double = 5       // words a second: a little faster than speech
-    static let liveCatchUp: Double = 1.0      // seconds to show whatever has arrived
+    static let liveWordRate: Double = 8       // words a second: a little faster than speech
+    static let liveCatchUp: Double = 0.45      // seconds to show whatever has arrived
     static let liveGap: CGFloat = 6           // between the voice wave and your words
     static let liveOpacity: Double = 0.92     // words written down for good
     static let liveUnsureOpacity: Double = 0.5  // the preview, which may still change

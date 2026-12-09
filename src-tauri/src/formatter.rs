@@ -237,27 +237,19 @@ impl Formatter {
             crate::log!("formatting skipped: nothing to fix");
             return text.to_string();
         }
-        self.rewrite(model, text, vocabulary)
+        // This is what you wait for after you stop, so it's kept short.
+        self.rewrite_within(model, text, vocabulary, FINISH_WITHIN)
     }
 
-    /// Asks the model, whatever the dictation looks like.
-    fn rewrite(&self, model: &Path, text: &str, vocabulary: &str) -> String {
-        *self.last_used.lock().unwrap() = Instant::now();
-        let started = Instant::now();
-        match self.ask(model, text, vocabulary) {
-            Ok(out) if accept(text, &out) => {
-                crate::log!("formatted in {} ms", started.elapsed().as_millis());
-                out
-            }
-            Ok(_) => {
-                crate::log!("formatting rejected (not a faithful rewrite), kept the plain text");
-                text.to_string()
-            }
-            Err(e) => {
-                crate::log!("formatting failed after {} ms: {e:#}", started.elapsed().as_millis());
-                text.to_string()
-            }
-        }
+    /// Asks the model, but waits no longer than `limit`: the plain text after that.
+    pub fn rewrite_within(&self, model: &Path, text: &str, vocabulary: &str, limit: Duration) -> String {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let timer = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(limit);
+            timer.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        self.rewrite_unless(model, text, vocabulary, &cancel).unwrap_or_else(|| text.to_string())
     }
 
     /// Like `rewrite`, but gives up (None) as soon as `cancel` is set, and
@@ -326,11 +318,6 @@ impl Formatter {
         Ok(Some(out))
     }
 
-    fn ask(&self, model: &Path, text: &str, vocabulary: &str) -> Result<String> {
-        let out = self.send(model, request_body(text, vocabulary, 1024), timeout_for(text))?;
-        *self.warmed.lock().unwrap() = Some(vocabulary.to_string());
-        Ok(tidy(&out))
-    }
 
     fn send(&self, model: &Path, body: serde_json::Value, timeout: Duration) -> Result<String> {
         let port = self.ensure_started(model)?;
@@ -422,18 +409,21 @@ impl Rolling {
     /// The whole dictation, with `tail` (the last words, cleaned) added.
     pub fn finish(mut self, model: &Path, tail: &str, vocabulary: &str) -> String {
         self.push(tail);
-        let last = if self.done.is_empty() {
-            FORMATTER.format(model, &self.open, vocabulary)
-        } else if words(&self.open).len() < MIN_WORDS {
+        let short = words(&self.open).len() < MIN_WORDS;
+        let last = if short || (self.done.is_empty() && !needs_rewrite(&self.open)) {
             self.open.clone()
         } else {
-            FORMATTER.rewrite(model, &self.open, vocabulary)
+            FORMATTER.rewrite_within(model, &self.open, vocabulary, FINISH_WITHIN)
         };
         self.done.push(last);
         self.done.retain(|p| !p.trim().is_empty());
         self.done.join("\n\n")
     }
 }
+
+/// The most formatting may add after you stop: past this, the last
+/// paragraph is pasted as transcribed (cleaned up, just not reworded).
+const FINISH_WITHIN: Duration = Duration::from_millis(1200);
 
 /// Generous for long dictations; a stuck server shouldn't hold a paste back for long.
 fn timeout_for(text: &str) -> Duration {

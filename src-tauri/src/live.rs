@@ -30,7 +30,7 @@ use crate::audio::{self, Tap};
 
 const RATE: f32 = audio::WHISPER_RATE as f32;
 /// How often to look at new audio.
-const TICK: Duration = Duration::from_millis(500);
+const TICK: Duration = Duration::from_millis(250);
 /// Silence after speech that counts as a pause worth committing at.
 const PAUSE_SECONDS: f32 = 0.5;
 /// Don't commit tiny pieces: Whisper does better with whole phrases.
@@ -43,7 +43,10 @@ const CUT_EARLIEST_SECONDS: f32 = 5.0;
 const CUT_LATEST_FROM_END: f32 = 0.6;
 /// The island's preview is a nice-to-have: at most this often, so it never
 /// keeps the GPU from what matters.
-const PREVIEW_EVERY: Duration = Duration::from_millis(1000);
+const PREVIEW_EVERY: Duration = Duration::from_millis(500);
+/// Audio needed before the first language check: on less, Whisper guesses
+/// wildly (a second of English heard as Malayalam).
+const FIRST_GUESS_SECONDS: f32 = 1.5;
 /// Audio kept before the first word and after the last of a piece.
 const MARGIN_SECONDS: f32 = 0.25;
 
@@ -161,7 +164,13 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
             }
             Step::Commit { from, to } => {
                 let piece = &pcm[(from * RATE) as usize..((to * RATE) as usize).min(pcm.len())];
-                match state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &context.languages, &context.vocabulary, &progress.text) {
+                // Once your language is known it's kept for the rest of the
+                // dictation: checking it again took a second a piece.
+                let languages = match &progress.language {
+                    Some(language) if progress.language_settled => vec![language.clone()],
+                    _ => context.languages.clone(),
+                };
+                match state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &languages, &context.vocabulary, &progress.text) {
                     Ok(heard) => {
                         let text = heard.text;
                         progress.language = Some(heard.language);
@@ -186,8 +195,16 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                     Some(language) if progress.language_settled => vec![language.clone()],
                     _ => context.languages.clone(),
                 };
+                if languages.len() != 1 && (piece.len() as f32 / RATE) < FIRST_GUESS_SECONDS {
+                    continue;
+                }
                 if let Ok(heard) = state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &languages, &context.vocabulary, &progress.text) {
                     progress.language = Some(heard.language);
+                    // A clear answer on a couple of seconds of speech is
+                    // kept: later previews and pieces skip the check.
+                    if heard.sure && piece.len() as f32 / RATE >= 2.0 {
+                        progress.language_settled = true;
+                    }
                     let mut preview = progress.clone();
                     preview.push(&heard.text);
                     if preview.text != shown && !stop.load(Ordering::SeqCst) {
