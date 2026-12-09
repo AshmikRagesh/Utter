@@ -35,9 +35,13 @@ type Beat = { clip: Clip; text: string; a: number; v: number; done: number; glyp
 const beat = (clip: Clip, text: string, a: number, glyph: string, tail = 10): Beat =>
   ({ clip, text, a, v: a + 3, done: a + 3 + len(clip) + tail, glyph });
 
-// ============================================================ timeline (60 fps, 24 s), built from the voice
+// ============================================================ timeline (60 fps, about 28 s), built from the voice
 
-const MAIN = beat("main", "Ship the new onboarding Thursday and loop in Priya on the copy", 84, "doc", 24);
+// The opening line holds for 2 s, the first header for about 2 s.
+const HOOK = { line2: 42, out: 132 };
+const HEAD1 = HOOK.out + 4;
+
+const MAIN = beat("main", "Ship the new onboarding Thursday and loop in Priya on the copy", HEAD1 + 118, "doc", 24);
 const closeA = MAIN.done + 36;
 const apps = closeA + 6;
 const MAIL = beat("mail", "Can you send the copy by Wednesday?", apps + 4, "mail", 8);
@@ -54,14 +58,15 @@ const quiet = copied + 14, nothing = quiet + 42;
 const macOut = nothing + 34;
 
 export const T = {
-  hookOut: 44, macIn: 38, head1: 46,
+  hookOut: HOOK.out, hookLine2: HOOK.line2, macIn: HOOK.out - 6, head1: HEAD1,
   closeA, apps, appsClose, cardAt, click, copied, quiet, nothing, macOut,
-  words: [macOut + 10, macOut + 34, macOut + 58],
-  wordsOut: macOut + 84,
+  // each closing word holds about 0.8 s, then the logo holds about 3 s
+  words: [macOut + 10, macOut + 58, macOut + 106],
+  wordsOut: macOut + 160,
   topOpen: macOut + 6,
-  outro: macOut + 80,
+  outro: macOut + 156,
 };
-export const DURATION = 1440;
+export const DURATION = T.outro + 186;
 const SPOKEN: Beat[] = [MAIN, MAIL, CHAT, SMART, LIST, CARD];
 
 /** Motion blur like a real camera shutter (half a frame), so fast moves read as smooth. */
@@ -130,7 +135,7 @@ const Hook: React.FC = () => {
       letterSpacing: "-0.028em", fontWeight: 500, textAlign: "center",
       opacity: 1 - clamp(out * 1.5), filter: `blur(${out * 16}px)`, transform: `translateY(${-out * 60}px)` }}>
       <div style={{ ...swap(f, 3, Infinity, 70), color: D.ink }}>Typing is slow.</div>
-      <div style={{ ...swap(f, 15, Infinity, 70), color: D.faint }}>Talking isn't.</div>
+      <div style={{ ...swap(f, T.hookLine2, Infinity, 70), color: D.faint }}>Talking isn't.</div>
     </AbsoluteFill>
   );
 };
@@ -607,7 +612,7 @@ const Outro: React.FC = () => {
 // ============================================================ sound
 
 const UI: [string, number, number][] = [
-  ["thud.wav", 3, 0.5], ["thud.wav", 15, 0.4],
+  ["thud.wav", 3, 0.5], ["thud.wav", T.hookLine2, 0.4],
   ["whoosh.wav", T.macIn, 0.35],
   ...SPOKEN.flatMap((b, i): [string, number, number][] => [
     ...(i === 0 ? [["click.wav", b.a - 4, 0.55] as [string, number, number]] : []),
