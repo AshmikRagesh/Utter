@@ -184,17 +184,19 @@ UTTER_FORMAT_MODEL="$M/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" \
 
 ### App icon
 
-`design/icon.swift` draws Utter's mark (a microphone on a stand with a sound arc on each side, six
-brush strokes in blue ink on a white tile) in Core Graphics and writes all three uses of it from one
-drawing: the app icon, the window logo (`src/assets/logo.png`) and the menu bar mark
+`design/icon.swift` draws Utter's mark (a microphone on a stand with a sound arc on each side, built
+from solid geometric shapes in three tones of one blue) on a white tile with a blue gradient rim, a
+soft inner bevel and a drop shadow. It's drawn in Core Graphics and writes all three uses of it from
+one drawing: the app icon, the window logo (`src/assets/logo.png`) and the menu bar mark
 (`src-tauri/icons/tray.png`, a template image).
 The icon follows Apple's macOS template: 1024 px canvas, 824 px square with smoothed corners, 100 px
-margin. macOS 26 shrinks icons that don't fill that shape onto a gray tile. Other colors are in
-`design/alternates/`. To change it:
+margin, shadow inside the canvas. macOS 26 shrinks icons that don't fill that shape onto a gray tile.
+The mark keeps to the tile's centre and uses no thin lines, so it still reads at 16 px.
+Other colors are in `design/alternates/`. To change it:
 
 ```bash
-swiftc design/icon.swift -o /tmp/utter-icon && mkdir -p /tmp/utter-out
-/tmp/utter-icon /tmp/utter-out speak white icon.png     # palettes: white, cobalt, paper, tangerine, lilac, night
+swiftc design/icon.swift -o /tmp/utter-icon && mkdir -p /tmp/utter-out   # if swiftc rejects the SDK, add -sdk with an older one from /Library/Developer/CommandLineTools/SDKs
+/tmp/utter-icon /tmp/utter-out white icon.png     # palettes: white, cobalt, night; add "plain" for no rim
 cp /tmp/utter-out/icon.png design/icon-1024.png && cp /tmp/utter-out/logo.png src/assets/logo.png
 cp /tmp/utter-out/tray.png src-tauri/icons/tray.png
 npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/icons/ios src-tauri/icons/64x64.png
