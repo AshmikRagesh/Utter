@@ -252,10 +252,16 @@ fn test_files() -> &'static [std::path::PathBuf] {
     })
 }
 
+static TEST_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TEST_INDEX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The test file for this dictation, in test mode.
 fn test_audio() -> Option<std::path::PathBuf> {
+    // After the test files have played, back to the mic: a test must never
+    // leave Utter deaf to you.
+    if TEST_OVER.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
     let files = test_files();
     files.get(TEST_INDEX.load(std::sync::atomic::Ordering::SeqCst) % files.len().max(1)).cloned()
 }
@@ -275,7 +281,8 @@ fn run_test_dictations() {
             // Its length, then time for the text to arrive and the island to close.
             std::thread::sleep(std::time::Duration::from_secs_f64(seconds + 12.0));
         }
-        log!("test: done");
+        TEST_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
+        log!("test: done, listening to the mic again");
     });
 }
 
