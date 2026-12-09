@@ -167,11 +167,12 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                         progress.language = Some(heard.language);
                         progress.language_settled = true;
                         crate::log!("live: committed {:.1}s in {} ms", to - from, started.elapsed().as_millis());
+                        let before = progress.text.clone();
                         progress.push(&text);
                         progress.committed += (to * tap.sample_rate as f32) as usize;
                         shown = progress.text.clone();
                         show(&crate::cleanup::clean(&shown), "");
-                        rolling.lock().unwrap().push(&crate::cleanup::clean(&text));
+                        rolling.lock().unwrap().push(&crate::cleanup::clean_piece(&text, &before));
                     }
                     Err(e) => crate::log!("live: {e:#}"),
                 }

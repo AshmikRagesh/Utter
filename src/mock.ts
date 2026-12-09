@@ -55,6 +55,8 @@ let status: Status = {
   mic_choice: "built-in",
   microphones: ["MacBook Air Microphone", "AirPods Pro"],
   duck: true,
+  parakeet_downloaded: false,
+  parakeet: true,
 };
 
 let stopRecording: ((v: null) => void) | undefined;
@@ -149,6 +151,12 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       return;
     case "set_microphone":
       status = { ...status, mic_choice: String(args?.microphone) };
+      return;
+    case "set_parakeet":
+      status = { ...status, parakeet: args?.on as boolean };
+      return;
+    case "download_parakeet":
+      status = { ...status, parakeet_downloaded: true };
       return;
     case "set_duck":
       status = { ...status, duck: args?.on as boolean };

@@ -32,6 +32,7 @@ export default function App() {
   const [page, setPage] = useState<Page>("home");
   const [download, setDownload] = useState<number | null>(null);
   const [formatDownload, setFormatDownload] = useState<number | null>(null);
+  const [parakeetDownload, setParakeetDownload] = useState<number | null>(null);
   const [packDownloads, setPackDownloads] = useState<PackDownloads>({});
   const [toast, setToast] = useState<Toast | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
@@ -66,6 +67,9 @@ export default function App() {
       ),
       on<{ downloaded: number; total: number }>("format-download-progress", (p) =>
         setFormatDownload(p.total ? p.downloaded / p.total : 0),
+      ),
+      on<{ downloaded: number; total: number }>("parakeet-download-progress", (p) =>
+        setParakeetDownload(p.total ? p.downloaded / p.total : 0),
       ),
       on<{ language: string; downloaded: number; total: number }>("pack-download-progress", (p) =>
         setPackDownloads((d) => (p.language in d ? { ...d, [p.language]: p.total ? p.downloaded / p.total : 0 } : d)),
@@ -113,6 +117,24 @@ export default function App() {
       setDownload(null);
       refresh();
     }
+  };
+
+  const startParakeetDownload = async () => {
+    setParakeetDownload(0);
+    try {
+      await call("download_parakeet");
+      showToast({ text: "Parakeet now writes your English" });
+    } catch (e) {
+      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
+    } finally {
+      setParakeetDownload(null);
+      refresh();
+    }
+  };
+
+  const setParakeet = (on: boolean) => {
+    setStatus((s) => s && { ...s, parakeet: on });
+    call("set_parakeet", { on });
   };
 
   const startFormatDownload = async () => {
@@ -279,6 +301,9 @@ export default function App() {
                   download={download}
                   onDownload={startDownload}
                   formatDownload={formatDownload}
+                  parakeetDownload={parakeetDownload}
+                  onParakeetDownload={startParakeetDownload}
+                  onParakeet={setParakeet}
                   onFormatDownload={startFormatDownload}
                   onFormatting={setFormatting}
                   onLanguages={setLanguages}

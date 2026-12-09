@@ -6,6 +6,7 @@ pub mod live;
 pub mod log;
 pub mod model;
 pub mod notch;
+pub mod parakeet;
 pub mod paste;
 pub mod store;
 pub mod transcribe;
@@ -132,6 +133,8 @@ struct Settings {
     microphone: String,
     /// Lower other sound while you talk.
     duck: bool,
+    /// Write English with Parakeet (parakeet.rs) once it's downloaded.
+    parakeet: bool,
     #[serde(skip_serializing)]
     hotkey: Option<LegacyHotkey>,
 }
@@ -147,6 +150,7 @@ impl Default for Settings {
             replacements: Vec::new(),
             microphone: audio::BUILT_IN.into(),
             duck: true,
+            parakeet: true,
             hotkey: None,
         }
     }
@@ -218,6 +222,8 @@ struct Status {
     format_available: bool,
     format_downloaded: bool,
     formatting: bool,
+    parakeet_downloaded: bool,
+    parakeet: bool,
     replacements: Vec<cleanup::Replacement>,
     /// The chosen microphone (audio::BUILT_IN, audio::SYSTEM or a name),
     /// and those connected now.
@@ -474,7 +480,7 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
                 formatter::FORMATTER.format(&model, &text, &vocabulary)
             } else {
                 // Most of a long dictation was formatted while you talked.
-                progress.rolling.finish(&model, &cleanup::clean(&last), &vocabulary)
+                progress.rolling.finish(&model, &cleanup::clean_piece(&last, &progress.text), &vocabulary)
             };
         }
         // Again after formatting, which may have rewritten a corrected word.
@@ -570,6 +576,8 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         fn_usage: notch::fn_usage(),
         format_available: formatter::available(),
         format_downloaded: model::format_model(&app).is_some(),
+        parakeet_downloaded: parakeet::PARAKEET.installed(),
+        parakeet: parakeet::ENABLED.load(std::sync::atomic::Ordering::Relaxed),
         formatting: *state.formatting.lock().unwrap(),
         replacements: state.replacements.lock().unwrap().clone(),
         mic_choice: state.microphone.lock().unwrap().clone(),
@@ -623,8 +631,39 @@ async fn download_model(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn set_languages(app: AppHandle, state: State<AppState>, languages: Vec<String>) {
     prepare_packs(&languages);
+    prepare_parakeet(&languages);
     *state.languages.lock().unwrap() = languages;
     save_settings(&app, &state);
+}
+
+#[tauri::command]
+async fn download_parakeet(app: AppHandle) -> Result<(), String> {
+    model::download_parakeet(&app).await.map_err(|e| e.to_string())?;
+    log!("Parakeet downloaded");
+    prepare_parakeet(&app.state::<AppState>().languages.lock().unwrap());
+    Ok(())
+}
+
+#[tauri::command]
+fn set_parakeet(app: AppHandle, state: State<AppState>, on: bool) {
+    parakeet::ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
+    prepare_parakeet(&state.languages.lock().unwrap());
+    save_settings(&app, &state);
+}
+
+/// Loads Parakeet in the background if it will write your English, and
+/// lets go of it if not.
+fn prepare_parakeet(languages: &[String]) {
+    let english = languages.is_empty() || languages.iter().any(|l| l == "en");
+    if !(english && parakeet::active()) {
+        parakeet::PARAKEET.unload();
+        return;
+    }
+    std::thread::spawn(|| {
+        if let Err(e) = parakeet::PARAKEET.prepare() {
+            log!("Parakeet: {e:#}");
+        }
+    });
 }
 
 #[tauri::command]
@@ -642,11 +681,7 @@ async fn download_pack(app: AppHandle, language: String) -> Result<(), String> {
 /// Loads the packs of the languages you speak in the background, so the
 /// first dictation in one doesn't wait, and lets go of the others.
 fn prepare_packs(languages: &[String]) {
-    for code in indic::LANGUAGES {
-        if !languages.iter().any(|l| l == code) {
-            indic::PACKS.unload(code);
-        }
-    }
+    indic::PACKS.keep_only(languages);
     let wanted: Vec<String> = languages.iter().filter(|c| indic::PACKS.installed(c)).cloned().collect();
     std::thread::spawn(move || {
         for code in wanted {
@@ -704,6 +739,7 @@ fn save_settings(app: &AppHandle, state: &AppState) {
         replacements: state.replacements.lock().unwrap().clone(),
         microphone: state.microphone.lock().unwrap().clone(),
         duck: *state.duck.lock().unwrap(),
+        parakeet: parakeet::ENABLED.load(std::sync::atomic::Ordering::Relaxed),
         hotkey: None,
     };
     store::save(app, store::SETTINGS, &settings);
@@ -846,6 +882,7 @@ pub fn run() {
                     *state.replacements.lock().unwrap() = settings.replacements;
                     *state.microphone.lock().unwrap() = settings.microphone;
                     *state.duck.lock().unwrap() = settings.duck;
+                    parakeet::ENABLED.store(settings.parakeet, std::sync::atomic::Ordering::Relaxed);
                 }
                 notch::set_ducking(*state.duck.lock().unwrap());
             }
@@ -854,6 +891,8 @@ pub fn run() {
             }
             indic::PACKS.setup(model::packs_dir(app.handle()));
             prepare_packs(&app.state::<AppState>().languages.lock().unwrap());
+            parakeet::PARAKEET.setup(model::parakeet_dir(app.handle()));
+            prepare_parakeet(&app.state::<AppState>().languages.lock().unwrap());
             match app.path().resolve(vad::MODEL_FILE, tauri::path::BaseDirectory::Resource) {
                 Ok(path) => match app.state::<AppState>().vad.load(&path) {
                     Ok(()) => log!("voice detection ready"),
@@ -880,6 +919,8 @@ pub fn run() {
             set_duck,
             set_languages,
             download_pack,
+            download_parakeet,
+            set_parakeet,
             set_vocabulary,
             set_shortcuts,
             record_shortcut,

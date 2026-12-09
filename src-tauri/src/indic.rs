@@ -14,6 +14,14 @@
 //! (huggingface.co/sulabhkatiyar/indicconformer-120m-onnx, CC-BY-4.0, from
 //! AI4Bharat's MIT-licensed models). They take NeMo's log-mel features,
 //! computed below the way NeMo (and librosa) does.
+//!
+//! Ten more languages (Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri,
+//! Nepali, Sanskrit, Santali, Sindhi) have no model of their own: they share
+//! AI4Bharat's 600M multilingual IndicConformer, which covers all 22 official
+//! Indian languages. One download (about 680 MB, int8, from
+//! huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx, MIT) serves
+//! all ten: its CTC head scores every language's letters at once, and each
+//! language reads only its own 257 (`language_masks.json`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,19 +32,36 @@ use once_cell::sync::{Lazy, OnceCell};
 use ort::session::Session;
 use ort::value::Tensor;
 
-/// Languages with a pack, by Whisper's codes.
+/// Languages with a model of their own, by ISO codes (Whisper's, where it
+/// knows the language).
 pub const LANGUAGES: [&str; 12] = ["as", "bn", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te", "ur"];
+/// Languages served by the shared multilingual model.
+pub const SHARED_LANGUAGES: [&str; 10] = ["brx", "doi", "kok", "ks", "mai", "mni", "ne", "sa", "sat", "sd"];
 const REPO: &str = "https://huggingface.co/sulabhkatiyar/indicconformer-120m-onnx/resolve/main";
-/// Rough download size, for the Settings screen.
-pub const PACK_MB: u32 = 470;
+/// A pinned revision, so the files can't change under us.
+const SHARED_REPO: &str =
+    "https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx/resolve/9c590ef62f537c30de47df62e525539938549f13/assets";
+/// The shared model's folder in the packs folder (and its key when loaded).
+const SHARED: &str = "multi";
 
 pub fn has_pack(code: &str) -> bool {
-    LANGUAGES.contains(&code)
+    LANGUAGES.contains(&code) || is_shared(code)
+}
+
+fn is_shared(code: &str) -> bool {
+    SHARED_LANGUAGES.contains(&code)
 }
 
 /// What to download for `code`'s pack: (url, path inside the packs folder).
-pub fn pack_files(code: &str) -> [(String, String); 2] {
-    [
+/// The model file comes last (its progress is the one shown).
+pub fn pack_files(code: &str) -> Vec<(String, String)> {
+    if is_shared(code) {
+        return ["vocab.json", "language_masks.json", "ctc_decoder.onnx", "encoder.onnx"]
+            .iter()
+            .map(|f| (format!("{SHARED_REPO}/{f}"), format!("{SHARED}/{f}")))
+            .collect();
+    }
+    vec![
         (format!("{REPO}/{code}/vocab.json"), format!("{code}/vocab.json")),
         (format!("{REPO}/{code}/model.onnx"), format!("{code}/model.onnx")),
     ]
@@ -68,7 +93,7 @@ impl Packs {
     }
 
     pub fn all_installed(&self) -> Vec<String> {
-        LANGUAGES.iter().filter(|c| self.installed(c)).map(|c| c.to_string()).collect()
+        LANGUAGES.iter().chain(&SHARED_LANGUAGES).filter(|c| self.installed(c)).map(|c| c.to_string()).collect()
     }
 
     /// Loads `code`'s model if it isn't yet (about a second), so the first
@@ -77,27 +102,51 @@ impl Packs {
         self.model(code).map(|_| ())
     }
 
-    pub fn unload(&self, code: &str) {
-        self.loaded.lock().unwrap().remove(code);
+    /// Frees the models none of `keep` (language codes) needs.
+    pub fn keep_only(&self, keep: &[String]) {
+        let keys: Vec<&str> = keep.iter().map(|c| if is_shared(c) { SHARED } else { c.as_str() }).collect();
+        self.loaded.lock().unwrap().retain(|k, _| keys.contains(&k.as_str()));
     }
 
     fn model(&self, code: &str) -> Result<Arc<Mutex<Model>>> {
-        if let Some(model) = self.loaded.lock().unwrap().get(code) {
+        let key = if is_shared(code) { SHARED } else { code };
+        if let Some(model) = self.loaded.lock().unwrap().get(key) {
             return Ok(model.clone());
         }
-        let dir = self.dir().ok_or_else(|| anyhow!("No folder for language packs"))?.join(code);
+        let dir = self.dir().ok_or_else(|| anyhow!("No folder for language packs"))?.join(key);
         let started = std::time::Instant::now();
-        let model = Arc::new(Mutex::new(Model::load(&dir)?));
-        crate::log!("{code} language pack ready in {} ms", started.elapsed().as_millis());
-        self.loaded.lock().unwrap().insert(code.to_string(), model.clone());
+        let model = if is_shared(code) { Model::load_shared(&dir)? } else { Model::load(&dir)? };
+        let model = Arc::new(Mutex::new(model));
+        crate::log!("{key} language pack ready in {} ms", started.elapsed().as_millis());
+        self.loaded.lock().unwrap().insert(key.to_string(), model.clone());
         Ok(model)
     }
 
     /// `audio` is 16 kHz mono.
     pub fn recognize(&self, code: &str, audio: &[f32]) -> Result<Recognized> {
-        let model = self.model(code)?;
-        let mut model = model.lock().unwrap();
-        model.recognize(audio)
+        Ok(self.recognize_all(&[code.to_string()], audio)?.remove(0).1)
+    }
+
+    /// Every one of `codes` on the same audio. Languages sharing the
+    /// multilingual model run its (big) encoder once between them.
+    pub fn recognize_all(&self, codes: &[String], audio: &[f32]) -> Result<Vec<(String, Recognized)>> {
+        let mut out = Vec::new();
+        let mut shared: Option<Encoded> = None;
+        for code in codes {
+            let model = self.model(code)?;
+            let mut model = model.lock().unwrap();
+            let recognized = match &mut *model {
+                Model::Single { session, vocab } => recognize_single(session, vocab, audio)?,
+                Model::Shared(m) => {
+                    if shared.is_none() {
+                        shared = Some(m.encode(audio)?);
+                    }
+                    m.decode(shared.as_ref().unwrap(), code)?
+                }
+            };
+            out.push((code.clone(), recognized));
+        }
+        Ok(out)
     }
 }
 
@@ -114,46 +163,118 @@ pub struct Recognized {
 static ENVIRONMENT: Lazy<ort::Result<ort::environment::Environment>> =
     Lazy::new(|| ort::init().with_name("utter").build());
 
-struct Model {
-    session: Session,
-    vocab: Vec<String>,
+enum Model {
+    /// One language's 120M model: features in, letters out.
+    Single { session: Session, vocab: Vec<String> },
+    /// The 600M multilingual model.
+    Shared(SharedModel),
+}
+
+fn session(path: &Path, threads: usize) -> Result<Session> {
+    let env = ENVIRONMENT.as_ref().map_err(|e| anyhow!("Couldn't start ONNX Runtime: {e}"))?;
+    Session::builder(env)
+        .map_err(|e| anyhow!("{e}"))?
+        .with_intra_threads(threads)
+        .map_err(|e| anyhow!("{e}"))?
+        .commit_from_file(path)
+        .map_err(|e| anyhow!("Couldn't load the language pack: {e}"))
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(4)
 }
 
 impl Model {
     fn load(dir: &Path) -> Result<Self> {
         let vocab: Vec<String> = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)
             .context("The language pack's vocabulary is damaged")?;
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(4);
-        let env = ENVIRONMENT.as_ref().map_err(|e| anyhow!("Couldn't start ONNX Runtime: {e}"))?;
-        let session = Session::builder(env)
-            .map_err(|e| anyhow!("{e}"))?
-            .with_intra_threads(threads)
-            .map_err(|e| anyhow!("{e}"))?
-            .commit_from_file(dir.join("model.onnx"))
-            .map_err(|e| anyhow!("Couldn't load the language pack: {e}"))?;
-        Ok(Self { session, vocab })
+        Ok(Self::Single { session: session(&dir.join("model.onnx"), threads())?, vocab })
     }
 
-    fn recognize(&mut self, audio: &[f32]) -> Result<Recognized> {
-        let (mel, frames) = features(audio);
+    fn load_shared(dir: &Path) -> Result<Self> {
+        let vocab: HashMap<String, Vec<String>> = serde_json::from_slice(&std::fs::read(dir.join("vocab.json"))?)
+            .context("The language pack's vocabulary is damaged")?;
+        let masks: HashMap<String, Vec<bool>> = serde_json::from_slice(&std::fs::read(dir.join("language_masks.json"))?)
+            .context("The language pack's language list is damaged")?;
+        let masks = masks
+            .into_iter()
+            .map(|(code, mask)| (code, mask.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect()))
+            .collect();
+        Ok(Self::Shared(SharedModel {
+            encoder: session(&dir.join("encoder.onnx"), threads())?,
+            decoder: session(&dir.join("ctc_decoder.onnx"), threads())?,
+            vocab,
+            masks,
+        }))
+    }
+}
+
+fn recognize_single(session: &mut Session, vocab: &[String], audio: &[f32]) -> Result<Recognized> {
+    let (mel, frames) = features(audio, Style::Single);
+    let input = Tensor::from_array(([1usize, MELS, frames], mel)).map_err(|e| anyhow!("{e}"))?;
+    let length = Tensor::from_array(([1usize], vec![frames as i64])).map_err(|e| anyhow!("{e}"))?;
+    let outputs = session
+        .run(ort::inputs!["audio_signal" => input, "length" => length])
+        .map_err(|e| anyhow!("Transcription failed: {e}"))?;
+    let (shape, logits) = outputs[0].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
+    let classes = *shape.last().ok_or_else(|| anyhow!("Unexpected model output"))? as usize;
+    let (text, confidence) = ctc_decode(logits, classes, vocab, vocab.len());
+    Ok(Recognized { text, confidence })
+}
+
+struct SharedModel {
+    encoder: Session,
+    decoder: Session,
+    /// Each language's 257 tokens (the last is its blank).
+    vocab: HashMap<String, Vec<String>>,
+    /// Which of the CTC head's 5633 outputs are each language's tokens.
+    masks: HashMap<String, Vec<usize>>,
+}
+
+/// The CTC head's scores for every token of every language, per frame.
+struct Encoded {
+    scores: Vec<f32>,
+    classes: usize,
+}
+
+impl SharedModel {
+    fn encode(&mut self, audio: &[f32]) -> Result<Encoded> {
+        let (mel, frames) = features(audio, Style::Shared);
         let input = Tensor::from_array(([1usize, MELS, frames], mel)).map_err(|e| anyhow!("{e}"))?;
         let length = Tensor::from_array(([1usize], vec![frames as i64])).map_err(|e| anyhow!("{e}"))?;
-        let outputs = self
-            .session
+        let encoded = self
+            .encoder
             .run(ort::inputs!["audio_signal" => input, "length" => length])
             .map_err(|e| anyhow!("Transcription failed: {e}"))?;
-        let (shape, logits) = outputs[0].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
+        let (shape, values) = encoded["outputs"].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
+        let shape: Vec<usize> = shape.iter().map(|d| *d as usize).collect();
+        let encoder_output = Tensor::from_array((shape, values.to_vec())).map_err(|e| anyhow!("{e}"))?;
+        let decoded = self
+            .decoder
+            .run(ort::inputs!["encoder_output" => encoder_output])
+            .map_err(|e| anyhow!("Transcription failed: {e}"))?;
+        let (shape, scores) = decoded[0].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
         let classes = *shape.last().ok_or_else(|| anyhow!("Unexpected model output"))? as usize;
-        let (text, confidence) = ctc_decode(logits, classes, &self.vocab);
+        Ok(Encoded { scores: scores.to_vec(), classes })
+    }
+
+    fn decode(&self, encoded: &Encoded, code: &str) -> Result<Recognized> {
+        let (Some(mask), Some(vocab)) = (self.masks.get(code), self.vocab.get(code)) else {
+            return Err(anyhow!("The multilingual pack doesn't know {code}"));
+        };
+        let mut own = Vec::with_capacity(encoded.scores.len() / encoded.classes * mask.len());
+        for frame in encoded.scores.chunks_exact(encoded.classes) {
+            own.extend(mask.iter().map(|&i| frame[i]));
+        }
+        let (text, confidence) = ctc_decode(&own, mask.len(), vocab, mask.len() - 1);
         Ok(Recognized { text, confidence })
     }
 }
 
-/// Greedy CTC: the likeliest token per frame, repeats merged, blanks (the
-/// last class) dropped. Tokens are SentencePiece pieces: "▁" starts a word.
-/// Also returns the mean log-probability of the frames that wrote a token.
-fn ctc_decode(logits: &[f32], classes: usize, vocab: &[String]) -> (String, f32) {
-    let blank = vocab.len();
+/// Greedy CTC: the likeliest token per frame, repeats merged, blanks
+/// dropped. Tokens are SentencePiece pieces: "▁" starts a word. Also
+/// returns the mean log-probability of the frames that wrote a token.
+fn ctc_decode(logits: &[f32], classes: usize, vocab: &[String], blank: usize) -> (String, f32) {
     let mut text = String::new();
     let mut previous = usize::MAX;
     let (mut sure, mut written) = (0.0f32, 0usize);
@@ -193,20 +314,36 @@ const BINS: usize = N_FFT / 2 + 1;
 /// STFT with a 400-sample Hann window every 10 ms, 80 Slaney mel bands,
 /// log, then each band normalized to zero mean and unit variance.
 /// Returns them band-major ([80][frames]) and the number of frames.
-fn features(audio: &[f32]) -> (Vec<f32>, usize) {
+#[derive(Clone, Copy, PartialEq)]
+enum Style {
+    /// The 120M exports: zero padding, periodic Hann window.
+    Single,
+    /// The 600M model's own preprocessor: reflected edges, symmetric Hann.
+    Shared,
+}
+
+fn features(audio: &[f32], style: Style) -> (Vec<f32>, usize) {
     let emphasized: Vec<f32> = std::iter::once(audio.first().copied().unwrap_or(0.0))
         .chain(audio.windows(2).map(|w| w[1] - 0.97 * w[0]))
         .collect();
-    // Centered frames: N_FFT / 2 zeros on both sides.
+    // Centered frames: N_FFT / 2 samples on both sides.
     let pad = N_FFT / 2;
-    let mut padded = vec![0.0f32; emphasized.len() + 2 * pad];
-    padded[pad..pad + emphasized.len()].copy_from_slice(&emphasized);
-    let frames = 1 + emphasized.len() / HOP;
+    let n = emphasized.len();
+    let mut padded = vec![0.0f32; n + 2 * pad];
+    padded[pad..pad + n].copy_from_slice(&emphasized);
+    if style == Style::Shared && n > pad {
+        for i in 0..pad {
+            padded[pad - 1 - i] = emphasized[i + 1];
+            padded[pad + n + i] = emphasized[n - 2 - i];
+        }
+    }
+    let frames = 1 + n / HOP;
 
-    // A periodic Hann window, centered in the FFT frame.
+    // A Hann window, centered in the FFT frame.
     let offset = (N_FFT - WINDOW) / 2;
+    let span = if style == Style::Shared { WINDOW - 1 } else { WINDOW } as f32;
     let window: Vec<f32> = (0..WINDOW)
-        .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / WINDOW as f32).cos())
+        .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / span).cos())
         .collect();
     let filters = mel_filters();
 
@@ -278,10 +415,13 @@ mod tests {
 
     #[test]
     fn frames_every_ten_ms() {
-        let (mel, frames) = features(&vec![0.1; 16_000]);
-        assert_eq!(frames, 101);
-        assert_eq!(mel.len(), MELS * frames);
-        assert!(mel.iter().all(|x| x.is_finite()));
+        for style in [Style::Single, Style::Shared] {
+            let audio: Vec<f32> = (0..16_000).map(|i| (i as f32 * 0.05).sin() * 0.1).collect();
+            let (mel, frames) = features(&audio, style);
+            assert_eq!(frames, 101);
+            assert_eq!(mel.len(), MELS * frames);
+            assert!(mel.iter().all(|x| x.is_finite()));
+        }
     }
 
     #[test]
@@ -301,7 +441,7 @@ mod tests {
         // classes: 0 1 2, blank = 3
         let frame = |best: usize| (0..4).map(|i| if i == best { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
         let logits: Vec<f32> = [0, 0, 3, 1, 1, 3, 2].iter().flat_map(|&b| frame(b)).collect();
-        let (text, confidence) = ctc_decode(&logits, 4, &vocab);
+        let (text, confidence) = ctc_decode(&logits, 4, &vocab, 3);
         assert_eq!(text, "nam a");
         assert!(confidence < 0.0 && confidence > -1.0, "{confidence}");
     }

@@ -65,6 +65,29 @@ pub async fn download_format_model(app: &AppHandle) -> Result<PathBuf> {
     .await
 }
 
+/// Where Parakeet (parakeet.rs) lives.
+pub fn parakeet_dir(app: &AppHandle) -> PathBuf {
+    models_dir(app).join("parakeet")
+}
+
+/// Downloads Parakeet, reporting progress as `parakeet-download-progress`.
+pub async fn download_parakeet(app: &AppHandle) -> Result<()> {
+    let dir = parakeet_dir(app);
+    for (url, file) in crate::parakeet::files() {
+        let dest = dir.join(&file);
+        if dest.exists() {
+            continue;
+        }
+        download_file(app, &url, &dest, |p: Progress| {
+            if file.starts_with("encoder") {
+                let _ = app.emit("parakeet-download-progress", p);
+            }
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 /// Where language packs (indic.rs) live.
 pub fn packs_dir(app: &AppHandle) -> PathBuf {
     models_dir(app).join("indic")
@@ -96,7 +119,24 @@ pub async fn download_pack(app: &AppHandle, code: &str) -> Result<()> {
     Ok(())
 }
 
+/// Files being downloaded now: two languages sharing a pack mustn't write
+/// the same file at once.
+static DOWNLOADING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
 async fn download_file(_app: &AppHandle, url: &str, dest: &std::path::Path, emit: impl Fn(Progress)) -> Result<PathBuf> {
+    {
+        let mut busy = DOWNLOADING.lock().unwrap();
+        if busy.iter().any(|p| p == dest) {
+            return Err(anyhow!("This is already downloading."));
+        }
+        busy.push(dest.to_path_buf());
+    }
+    let result = download_once(url, dest, emit).await;
+    DOWNLOADING.lock().unwrap().retain(|p| p != dest);
+    result
+}
+
+async fn download_once(url: &str, dest: &std::path::Path, emit: impl Fn(Progress)) -> Result<PathBuf> {
     let dir = dest.parent().ok_or_else(|| anyhow!("Nowhere to save the download"))?;
     tokio::fs::create_dir_all(dir).await?;
     let file_name = dest.file_name().unwrap_or_default().to_string_lossy();

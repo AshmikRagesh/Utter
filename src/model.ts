@@ -40,7 +40,13 @@ export type Status = {
   microphones: string[];
   /** Lower other sound while you talk. */
   duck: boolean;
+  /** Parakeet (English) is downloaded, and switched on. */
+  parakeet_downloaded: boolean;
+  parakeet: boolean;
 };
+
+/** Parakeet TDT 0.6B v2, int8: Nvidia's English model. */
+export const PARAKEET_MB = 660;
 
 export type Replacement = { from: string; to: string };
 
@@ -128,8 +134,20 @@ export const TYPING_WPM = 40;
 
 /** Indian languages with a pack: AI4Bharat's IndicConformer, far more
  *  accurate for them than Whisper (Malayalam: 7% of characters wrong vs 95%). */
-export const PACK_LANGUAGES = ["as", "bn", "gu", "hi", "kn", "ml", "mr", "pa", "ta", "te", "ur"];
+/** Languages that share one multilingual pack (one download for all). */
+export const SHARED_LANGUAGES = ["brx", "doi", "kok", "ks", "mai", "mni", "ne", "sa", "sat", "sd"];
+export const PACK_LANGUAGES = ["as", "bn", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te", "ur", ...SHARED_LANGUAGES];
 export const PACK_MB = 470;
+export const SHARED_PACK_MB = 680;
+
+export function isShared(code: string): boolean {
+  return SHARED_LANGUAGES.includes(code);
+}
+
+/** Download size of `code`'s pack, in MB. */
+export function packMB(code: string): number {
+  return isShared(code) ? SHARED_PACK_MB : PACK_MB;
+}
 
 /** Languages you speak that have a pack you haven't downloaded. */
 export function missingPacks(status: Status): string[] {
@@ -146,7 +164,9 @@ export const LANGUAGES: [string, string][] = [
   ["ar", "Arabic"],
   ["as", "Assamese"],
   ["bn", "Bengali"],
+  ["brx", "Bodo"],
   ["zh", "Chinese"],
+  ["doi", "Dogri"],
   ["nl", "Dutch"],
   ["fr", "French"],
   ["de", "German"],
@@ -156,15 +176,23 @@ export const LANGUAGES: [string, string][] = [
   ["it", "Italian"],
   ["ja", "Japanese"],
   ["kn", "Kannada"],
+  ["ks", "Kashmiri"],
+  ["kok", "Konkani"],
   ["ko", "Korean"],
+  ["mai", "Maithili"],
   ["ml", "Malayalam"],
+  ["mni", "Manipuri"],
   ["mr", "Marathi"],
   ["ne", "Nepali"],
+  ["or", "Odia"],
   ["fa", "Persian"],
   ["pl", "Polish"],
   ["pt", "Portuguese"],
   ["pa", "Punjabi"],
   ["ru", "Russian"],
+  ["sa", "Sanskrit"],
+  ["sat", "Santali"],
+  ["sd", "Sindhi"],
   ["si", "Sinhala"],
   ["es", "Spanish"],
   ["sv", "Swedish"],

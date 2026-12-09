@@ -7,6 +7,7 @@ import {
   keyLabel,
   FORMAT_MODEL_GB,
   MODEL_MB,
+  PARAKEET_MB,
   sameShortcut,
   type Recorded,
   type Shortcut,
@@ -35,6 +36,9 @@ type Props = {
   onDownload: () => void;
   formatDownload: number | null;
   onFormatDownload: () => void;
+  parakeetDownload: number | null;
+  onParakeetDownload: () => void;
+  onParakeet: (on: boolean) => void;
   onFormatting: (on: boolean) => void;
   onMicrophone: (microphone: string) => void;
   onDuck: (on: boolean) => void;
@@ -128,6 +132,25 @@ export function Settings(props: Props) {
             </span>
           ) : (
             <span className="muted">Loading…</span>
+          )}
+        </Row>
+        <Row
+          Icon={ChipIcon}
+          title="Parakeet for English"
+          body={
+            status.parakeet_downloaded
+              ? "Nvidia's English model writes your English: more accurate than Whisper and about twice as fast. It doesn't read your word list, so add Corrections for names it gets wrong."
+              : `Nvidia's English model: more accurate than Whisper for English and about twice as fast. A one-time ${PARAKEET_MB} MB download that runs on this Mac.`
+          }
+        >
+          {props.parakeetDownload !== null ? (
+            <Progress value={props.parakeetDownload} />
+          ) : !status.parakeet_downloaded ? (
+            <button className="btn primary" onClick={props.onParakeetDownload}>
+              Download
+            </button>
+          ) : (
+            <Switch label="Parakeet for English" on={status.parakeet} onChange={props.onParakeet} />
           )}
         </Row>
       </Group>

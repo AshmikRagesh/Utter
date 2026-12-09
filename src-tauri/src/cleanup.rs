@@ -25,6 +25,24 @@ pub fn clean(raw: &str) -> String {
     capitalize_sentences(&text)
 }
 
+/// `clean` for a piece of a longer dictation that comes after `before`:
+/// if that stopped mid-sentence, the piece carries on in lowercase instead
+/// of starting a new sentence ("…channels, styles in the West").
+pub fn clean_piece(raw: &str, before: &str) -> String {
+    let text = clean(raw);
+    let mid_sentence = before.trim_end().chars().last().is_some_and(|c| !matches!(c, '.' | '?' | '!' | ':' | '\n'));
+    let mut chars = text.chars();
+    match chars.next() {
+        // "I" and words in capitals (NASA) keep theirs; the model's own
+        // capital on a name it can't tell from a word stays too, if it wrote
+        // one mid-sentence (raw starts lowercase then).
+        Some(first) if mid_sentence && raw.trim_start().starts_with(|c: char| c.is_lowercase()) => {
+            first.to_lowercase().chain(chars).collect()
+        }
+        _ => text,
+    }
+}
+
 /// Whisper occasionally loops on short clips ("Send it. Send it. Send it.").
 /// Drop a sentence that exactly repeats the one before it.
 fn collapse_repeats(input: &str) -> String {
@@ -252,6 +270,14 @@ mod replace_tests {
         assert_eq!(replace("Deploy to Kubernetis, then ask Jason.", &rules), "Deploy to Kubernetes, then ask Jaison.");
         assert_eq!(replace("jasonville", &rules), "jasonville");
         assert_eq!(replace("So basically, it works basically.", &[r("basically", "")]), "So, it works.");
+    }
+
+    #[test]
+    fn a_piece_carries_on_a_sentence() {
+        assert_eq!(clean_piece("styles in the West.", "However, due to the channels,"), "styles in the West.");
+        assert_eq!(clean_piece("styles in the West.", "That was it."), "Styles in the West.");
+        assert_eq!(clean_piece("Sintra is lovely", "we went to"), "Sintra is lovely");
+        assert_eq!(clean_piece("um, styles", "the channels,"), "styles");
     }
 
     #[test]

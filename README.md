@@ -78,7 +78,8 @@ left, so a one-minute dictation is ready about as fast as a short one.
 Choose the languages you speak (setup, or Settings → Languages). With several, Whisper tells which
 one each piece of a dictation is in and picks among yours; with none, any language.
 
-Whisper barely knows most Indian languages, so 11 of them have a **language pack**: AI4Bharat's
+Whisper barely knows most Indian languages, so all 22 official ones have a **language pack**.
+Twelve have their own: AI4Bharat's
 IndicConformer (120M parameters, one per language, about 470 MB, downloaded when you add the
 language, runs on the CPU through ONNX Runtime). On 25 FLEURS test recordings per language:
 
@@ -88,9 +89,31 @@ language, runs on the CPU through ONNX Runtime). On 25 FLEURS test recordings pe
 | Kannada   | 4%                     | 55%                    |
 | Tamil     | 13%                    | 30%                    |
 | Hindi     | 4%                     | 10%                    |
+| Nepali    | 7% (shared pack)       | 26%                    |
 
-Packs: Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Urdu
-(`indic.rs`). Whisper still decides the language; a piece in a pack language is written by the pack.
+Own packs: Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil,
+Telugu, Urdu. Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Nepali, Sanskrit, Santali and
+Sindhi share one download (about 680 MB): AI4Bharat's 600M multilingual IndicConformer, int8.
+Sindhi comes out in Devanagari, as the model was trained.
+
+With several languages chosen, every pack you have transcribes the piece and the surest wins
+(Whisper only claims English, or a non-pack language, when it's 80%+ sure). On FLEURS this picks
+right for Malayalam, Hindi and Nepali together, and for English, Chinese, Hindi and Malayalam (`indic.rs`,
+`transcribe.rs`).
+
+### English: Parakeet
+
+Settings → Speech model → **Parakeet for English** (a one-time 660 MB download): NVIDIA's Parakeet
+TDT 0.6B v2 writes your English instead of Whisper. On 25 FLEURS English recordings it gets 4.8% of
+words wrong against Whisper's 5.5%, at about a quarter of a second a clip on the CPU. It writes
+numbers as words, and doesn't read your word list (use Corrections) (`parakeet.rs`).
+
+### Dictionary, microphone, volume
+
+- **Corrections** (Dictionary): "when Utter writes X, write Y", whole words, any script.
+- **Microphone** (Settings): the built-in mic by default; Bluetooth headphones drop to call
+  quality while their mic is on.
+- **Lower other sound while you talk** (Settings): music fades to 20% while Utter listens.
 
 ### Only what you said
 
@@ -267,4 +290,8 @@ OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT). Smart format
 detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), whisper.cpp's conversion.
 Language packs: [AI4Bharat IndicConformer](https://github.com/AI4Bharat/IndicConformerASR) (MIT),
 ONNX exports by [sulabhkatiyar](https://huggingface.co/sulabhkatiyar/indicconformer-120m-onnx)
-(CC-BY-4.0), run with [ONNX Runtime](https://onnxruntime.ai) (MIT) through `ort`.
+(CC-BY-4.0), the 600M model's int8 copy by
+[yashwork-byte](https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx) (MIT), run with
+[ONNX Runtime](https://onnxruntime.ai) (MIT) through `ort`. English by NVIDIA
+[Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0), ONNX export by
+[istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx).

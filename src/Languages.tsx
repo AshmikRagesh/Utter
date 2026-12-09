@@ -1,4 +1,4 @@
-import { LANGUAGES, PACK_LANGUAGES, PACK_MB, languageName, type Status } from "./model";
+import { LANGUAGES, PACK_LANGUAGES, SHARED_LANGUAGES, isShared, languageName, packMB, type Status } from "./model";
 import { CheckIcon, CloseIcon, PlusIcon } from "./icons";
 
 /** The languages you speak, as removable chips, and a + menu to add one. */
@@ -46,7 +46,7 @@ export function PackRows(props: { status: Status; downloads: PackDownloads; onDo
       {codes.map((code) => {
         const name = languageName(code);
         const installed = status.packs.includes(code);
-        const progress = downloads[code];
+        const progress = packProgress(code, downloads);
         return (
           <li key={code} className={installed ? "installed" : ""}>
             <div className="pack-text">
@@ -69,7 +69,18 @@ export function PackRows(props: { status: Status; downloads: PackDownloads; onDo
 
 /** Why to get `code`'s pack, for someone who hasn't. */
 export function packBlurb(code: string): string {
-  return `The standard model gets most ${languageName(code)} wrong. This one, trained on Indian speech, gets it right. ${PACK_MB} MB, runs on this Mac.`;
+  const shared = isShared(code)
+    ? ` One download for Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Nepali, Sanskrit, Santali and Sindhi.`
+    : "";
+  const script = code === "sd" ? " Sindhi is written in Devanagari." : "";
+  return `The standard model gets most ${languageName(code)} wrong. This one, trained on Indian speech, gets it right.${shared}${script} ${packMB(code)} MB, runs on this Mac.`;
+}
+
+/** How far `code`'s pack has downloaded. Languages sharing a pack share
+ *  its download. */
+export function packProgress(code: string, downloads: PackDownloads): number | undefined {
+  if (downloads[code] !== undefined || !isShared(code)) return downloads[code];
+  return SHARED_LANGUAGES.map((c) => downloads[c]).find((p) => p !== undefined);
 }
 
 /** Download button, or its progress. */

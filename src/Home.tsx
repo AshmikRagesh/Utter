@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
-import { LanguagePicker, PackAction, packBlurb, type PackDownloads } from "./Languages";
+import { LanguagePicker, PackAction, packBlurb, packProgress, type PackDownloads } from "./Languages";
 import {
   computeStats,
   compact,
@@ -215,7 +215,7 @@ function Setup({ status, download, onDownload, onLanguages, packDownloads, onPac
         Icon: ChipIcon,
         title: `Get the ${languageName(code)} language pack`,
         body: packBlurb(code),
-        action: <PackAction code={code} progress={packDownloads[code]} onDownload={onPackDownload} />,
+        action: <PackAction code={code} progress={packProgress(code, packDownloads)} onDownload={onPackDownload} />,
       })),
     {
       key: "mic",

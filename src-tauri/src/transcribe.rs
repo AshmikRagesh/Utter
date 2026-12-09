@@ -90,12 +90,20 @@ impl Engine {
             let heard = crate::indic::PACKS.recognize(&language, audio)?;
             return Ok(Heard { text: heard.text, language });
         }
+        if language == "en" && crate::parakeet::active() {
+            drop(state);
+            drop(guard);
+            let text = crate::parakeet::PARAKEET.transcribe(audio, previous)?;
+            return Ok(Heard { text, language });
+        }
         let mut state = match state {
             Some(state) => state,
             None => new_state()?,
         };
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_language(Some(&language));
+        // A language Whisper doesn't know (Bodo, Maithili...) whose pack
+        // isn't downloaded: Whisper writes whatever it hears.
+        params.set_language(whisper_rs::get_lang_id(&language).map(|_| language.as_str()));
         params.set_translate(false);
         params.set_no_context(true);
         params.set_no_timestamps(true);
@@ -172,11 +180,11 @@ const PACK_SURE: f32 = -0.15;
 fn choose_pack(audio: &[f32], packs: &[&String], languages: &[String], heard: &str, prob: f32) -> Result<Option<Heard>> {
     let mut best: Option<(String, crate::indic::Recognized)> = None;
     let mut scores = Vec::new();
-    for code in packs {
-        let recognized = crate::indic::PACKS.recognize(code, audio)?;
+    let codes: Vec<String> = packs.iter().map(|c| c.to_string()).collect();
+    for (code, recognized) in crate::indic::PACKS.recognize_all(&codes, audio)? {
         scores.push(format!("{code} {:.2}", recognized.confidence));
         if best.as_ref().is_none_or(|(_, b)| recognized.confidence > b.confidence) {
-            best = Some((code.to_string(), recognized));
+            best = Some((code, recognized));
         }
     }
     let (code, recognized) = best.ok_or_else(|| anyhow!("No language pack"))?;

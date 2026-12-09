@@ -1,0 +1,231 @@
+//! English with NVIDIA's Parakeet TDT 0.6B v2 (CC-BY-4.0), the model
+//! Nativity and Handy use for English. On Google's FLEURS English recordings
+//! it gets 4.8% of words wrong against Whisper large-v3-turbo's 5.5%, and
+//! takes about a quarter of a second a clip on the CPU (Whisper keeps the GPU).
+//!
+//! The ONNX export is istupakov/parakeet-tdt-0.6b-v2-onnx (int8 encoder,
+//! about 660 MB in all). It comes with its own feature extractor
+//! (`nemo128.onnx`), so audio goes in as is. Decoding is greedy TDT: at each
+//! step the joint network names a token and how many frames to skip.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use anyhow::{anyhow, Context as _, Result};
+use once_cell::sync::{Lazy, OnceCell};
+use ort::session::Session;
+use ort::value::Tensor;
+
+const REPO: &str =
+    "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx/resolve/0bbb45a3365852604aef28b538a8f066f4ccaa85";
+const FILES: [&str; 4] = ["vocab.txt", "nemo128.onnx", "decoder_joint-model.int8.onnx", "encoder-model.int8.onnx"];
+/// Rough download size, for the Settings screen.
+pub const MB: u32 = 660;
+/// At most this many tokens per frame before moving on.
+const MAX_PER_FRAME: usize = 10;
+/// The prediction network's state: 2 layers of 640.
+const STATE: usize = 2 * 640;
+
+pub static PARAKEET: Lazy<Parakeet> = Lazy::new(Parakeet::default);
+
+/// You want English written by Parakeet (once it's downloaded).
+pub static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Parakeet is downloaded and switched on.
+pub fn active() -> bool {
+    ENABLED.load(std::sync::atomic::Ordering::Relaxed) && PARAKEET.installed()
+}
+
+#[derive(Default)]
+pub struct Parakeet {
+    dir: OnceCell<PathBuf>,
+    model: Mutex<Option<Model>>,
+}
+
+/// What to download: (url, file name in the Parakeet folder). The big
+/// encoder comes last (its progress is the one shown).
+pub fn files() -> Vec<(String, String)> {
+    FILES.iter().map(|f| (format!("{REPO}/{f}"), f.to_string())).collect()
+}
+
+impl Parakeet {
+    pub fn setup(&self, dir: PathBuf) {
+        let _ = self.dir.set(dir);
+    }
+
+    pub fn installed(&self) -> bool {
+        self.dir.get().is_some_and(|dir| FILES.iter().all(|f| dir.join(f).exists()))
+    }
+
+    /// Loads the model if it isn't yet (a couple of seconds).
+    pub fn prepare(&self) -> Result<()> {
+        let mut model = self.model.lock().unwrap();
+        if model.is_none() {
+            let dir = self.dir.get().ok_or_else(|| anyhow!("No folder for Parakeet"))?;
+            let started = std::time::Instant::now();
+            *model = Some(Model::load(dir)?);
+            crate::log!("Parakeet ready in {} ms", started.elapsed().as_millis());
+        }
+        Ok(())
+    }
+
+    pub fn unload(&self) {
+        self.model.lock().unwrap().take();
+    }
+
+    /// `audio` is 16 kHz mono English. `previous` is what came just before
+    /// it in the same dictation: Parakeet carries on from there, so a
+    /// sentence that goes on after a pause doesn't restart with a capital.
+    pub fn transcribe(&self, audio: &[f32], previous: &str) -> Result<String> {
+        self.prepare()?;
+        let mut model = self.model.lock().unwrap();
+        model.as_mut().ok_or_else(|| anyhow!("Parakeet isn't loaded"))?.transcribe(audio, previous)
+    }
+}
+
+static ENVIRONMENT: Lazy<ort::Result<ort::environment::Environment>> =
+    Lazy::new(|| ort::init().with_name("utter-parakeet").build());
+
+struct Model {
+    features: Session,
+    encoder: Session,
+    decoder: Session,
+    vocab: Vec<String>,
+}
+
+fn session(path: &Path) -> Result<Session> {
+    let env = ENVIRONMENT.as_ref().map_err(|e| anyhow!("Couldn't start ONNX Runtime: {e}"))?;
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(4);
+    Session::builder(env)
+        .map_err(|e| anyhow!("{e}"))?
+        .with_intra_threads(threads)
+        .map_err(|e| anyhow!("{e}"))?
+        .commit_from_file(path)
+        .map_err(|e| anyhow!("Couldn't load Parakeet: {e}"))
+}
+
+impl Model {
+    fn load(dir: &Path) -> Result<Self> {
+        // "▁the 42" per line, in id order; the last is the blank.
+        let vocab = std::fs::read_to_string(dir.join("vocab.txt"))
+            .context("Parakeet's vocabulary is missing")?
+            .lines()
+            .map(|l| l.rsplit_once(' ').map_or(l, |(piece, _)| piece).to_string())
+            .collect();
+        Ok(Self {
+            features: session(&dir.join("nemo128.onnx"))?,
+            encoder: session(&dir.join("encoder-model.int8.onnx"))?,
+            decoder: session(&dir.join("decoder_joint-model.int8.onnx"))?,
+            vocab,
+        })
+    }
+
+    /// The last few words of `text` as Parakeet's tokens (longest pieces
+    /// first, as SentencePiece mostly would).
+    fn tokens_of(&self, text: &str) -> Vec<usize> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let tail = words[words.len().saturating_sub(8)..].iter().map(|w| format!("\u{2581}{w}")).collect::<String>();
+        let chars: Vec<char> = tail.chars().collect();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < chars.len() {
+            let found = (i + 1..=chars.len().min(i + 16)).rev().find_map(|j| {
+                let piece: String = chars[i..j].iter().collect();
+                self.vocab.iter().position(|v| *v == piece).map(|id| (id, j))
+            });
+            match found {
+                Some((id, j)) => {
+                    out.push(id);
+                    i = j;
+                }
+                None => i += 1, // a letter Parakeet doesn't have
+            }
+        }
+        out
+    }
+
+    fn transcribe(&mut self, audio: &[f32], previous: &str) -> Result<String> {
+        let primer = self.tokens_of(previous);
+        let err = |e: ort::Error| anyhow!("Transcription failed: {e}");
+        let wave = Tensor::from_array(([1usize, audio.len()], audio.to_vec())).map_err(err)?;
+        let wave_len = Tensor::from_array(([1usize], vec![audio.len() as i64])).map_err(err)?;
+        let features = self.features.run(ort::inputs!["waveforms" => wave, "waveforms_lens" => wave_len]).map_err(err)?;
+        let (shape, mel) = features["features"].try_extract_tensor::<f32>().map_err(err)?;
+        let mel = Tensor::from_array((shape.iter().map(|d| *d as usize).collect::<Vec<_>>(), mel.to_vec())).map_err(err)?;
+        let (_, frames) = features["features_lens"].try_extract_tensor::<i64>().map_err(err)?;
+        let length = Tensor::from_array(([1usize], vec![frames[0]])).map_err(err)?;
+        let encoded = self.encoder.run(ort::inputs!["audio_signal" => mel, "length" => length]).map_err(err)?;
+        let (shape, out) = encoded["outputs"].try_extract_tensor::<f32>().map_err(err)?;
+        let (_, lengths) = encoded["encoded_lengths"].try_extract_tensor::<i64>().map_err(err)?;
+        // [1, 1024, T]: one column per encoder frame.
+        let (dim, total) = (shape[1] as usize, shape[2] as usize);
+        let steps = (lengths[0] as usize).min(total);
+        let column = |t: usize| (0..dim).map(|d| out[d * total + t]).collect::<Vec<f32>>();
+
+        let blank = self.vocab.len() - 1;
+        let (mut state1, mut state2) = (vec![0f32; STATE], vec![0f32; STATE]);
+        let (mut tokens, mut last, mut t, mut emitted) = (Vec::new(), blank, 0usize, 0usize);
+        // Feed the words before this audio through the prediction network,
+        // as if Parakeet had just written them.
+        for token in primer {
+            if steps == 0 {
+                break;
+            }
+            let frame = Tensor::from_array(([1usize, dim, 1], column(0))).map_err(err)?;
+            let target = Tensor::from_array(([1usize, 1], vec![last as i32])).map_err(err)?;
+            let target_len = Tensor::from_array(([1usize], vec![1i32])).map_err(err)?;
+            let s1 = Tensor::from_array(([2usize, 1, 640], state1.clone())).map_err(err)?;
+            let s2 = Tensor::from_array(([2usize, 1, 640], state2.clone())).map_err(err)?;
+            let step = self
+                .decoder
+                .run(ort::inputs![
+                    "encoder_outputs" => frame,
+                    "targets" => target,
+                    "target_length" => target_len,
+                    "input_states_1" => s1,
+                    "input_states_2" => s2
+                ])
+                .map_err(err)?;
+            state1 = step["output_states_1"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+            state2 = step["output_states_2"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+            last = token;
+        }
+        while t < steps {
+            let frame = Tensor::from_array(([1usize, dim, 1], column(t))).map_err(err)?;
+            let target = Tensor::from_array(([1usize, 1], vec![last as i32])).map_err(err)?;
+            let target_len = Tensor::from_array(([1usize], vec![1i32])).map_err(err)?;
+            let s1 = Tensor::from_array(([2usize, 1, 640], state1.clone())).map_err(err)?;
+            let s2 = Tensor::from_array(([2usize, 1, 640], state2.clone())).map_err(err)?;
+            let step = self
+                .decoder
+                .run(ort::inputs![
+                    "encoder_outputs" => frame,
+                    "targets" => target,
+                    "target_length" => target_len,
+                    "input_states_1" => s1,
+                    "input_states_2" => s2
+                ])
+                .map_err(err)?;
+            let (_, logits) = step["outputs"].try_extract_tensor::<f32>().map_err(err)?;
+            let argmax = |xs: &[f32]| xs.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i);
+            let token = argmax(&logits[..=blank]);
+            let skip = argmax(&logits[blank + 1..]);
+            if token != blank {
+                state1 = step["output_states_1"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+                state2 = step["output_states_2"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+                tokens.push(token);
+                last = token;
+                emitted += 1;
+            }
+            if skip > 0 {
+                t += skip;
+                emitted = 0;
+            } else if token == blank || emitted == MAX_PER_FRAME {
+                t += 1;
+                emitted = 0;
+            }
+        }
+        let text: String = tokens.iter().filter_map(|&i| self.vocab.get(i)).map(String::as_str).collect();
+        Ok(text.replace('\u{2581}', " ").split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+}
