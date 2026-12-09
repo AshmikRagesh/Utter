@@ -41,7 +41,7 @@ struct IslandView: View {
             } else if controller.note == nil && controller.showsLiveText {
                 LiveTextView(text: controller.liveText, width: controller.layout.size.width,
                              scroll: controller.liveScroll, hovering: controller.hoveringLive,
-                             open: controller.openFromLive)
+                             typed: $controller.liveTyped, open: controller.openFromLive)
                     .padding(.top, Island.liveGap)
                     .transition(.bloom)
             } else if let note = controller.note {
@@ -99,6 +99,9 @@ struct LiveTextView: View {
     /// How far you've scrolled back from the end, in points.
     let scroll: CGFloat
     let hovering: Bool
+    /// How many letters have been typed out, kept by the controller so the
+    /// line never starts over if the view is rebuilt (a note came and went).
+    @Binding var typed: Double
     let open: () -> Void
     /// The typing is a function of time: `from` letters were showing at
     /// `since`, and it types at `rate` letters a second from there.
@@ -153,17 +156,26 @@ struct LiveTextView: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .help("Click to stop and open in Utter")
-        .onAppear { retype(from: "", to: text) }
+        .onAppear { start(from: min(typed, Double(text.count)), total: text.count) }
+        .onDisappear { typed = typing.shown(at: Date(), of: text.count) }
         .onChange(of: text) { old, new in retype(from: old, to: new) }
     }
 
-    /// New text: keep what's typed of the part that didn't change, and pick a
-    /// speed that finishes the rest in time.
+    /// New text: what's typed stays typed. When you pause, the words so far
+    /// are transcribed again for good and often come back slightly changed (a
+    /// comma, a capital); those letters change in place rather than the line
+    /// rewinding to them and typing everything after again. Only letters
+    /// beyond what's shown are typed out.
     private func retype(from old: String, to new: String) {
+        let shown = min(typing.shown(at: Date(), of: old.count), Double(new.count))
+        start(from: shown, total: new.count)
+    }
+
+    /// Type from `shown` letters, at a speed that finishes the rest in time.
+    private func start(from shown: Double, total: Int) {
         let now = Date()
-        let same = zip(old, new).prefix { $0 == $1 }.count
-        let shown = min(typing.shown(at: now, of: old.count), Double(same))
-        let left = Double(new.count) - shown
+        typed = shown
+        let left = Double(total) - shown
         typing = Typing(from: shown, since: now, rate: max(Island.liveTypeRate, left / Island.liveCatchUp))
     }
 }

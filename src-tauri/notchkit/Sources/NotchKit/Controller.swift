@@ -160,6 +160,8 @@ final class Controller: ObservableObject {
     @Published private(set) var liveText = ""
     /// How far the live line is scrolled back from its end, in points.
     @Published private(set) var liveScroll: CGFloat = 0
+    /// Letters of `liveText` typed out so far (see `LiveTextView`).
+    @Published var liveTyped: Double = 0
     @Published private(set) var hoveringLive = false
     /// You clicked the live line: when the text comes, open it in Utter.
     private var openAfterResult = false
@@ -346,7 +348,7 @@ final class Controller: ObservableObject {
         panel?.setInteractive(false)
         panel?.place()
         visible = true
-        liveText = ""; liveScroll = 0; hoveringLive = false; openAfterResult = false
+        liveText = ""; liveScroll = 0; liveTyped = 0; hoveringLive = false; openAfterResult = false
         withAnimation(phase == .idle ? Motion.open : Motion.morph) {
             note = handsFree ? .handsFreeOn : nil
             locked = handsFree
@@ -588,7 +590,7 @@ final class Controller: ObservableObject {
             phase = .idle
             note = nil
             locked = false
-            liveText = ""; liveScroll = 0; hoveringLive = false
+            liveText = ""; liveScroll = 0; liveTyped = 0; hoveringLive = false
         }
         hideWork = after(0.6) { [weak self] in
             guard let self, self.phase == .idle else { return }
