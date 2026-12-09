@@ -1,7 +1,7 @@
 // Utter promo, 24 s: dark and flat, serif headlines, the island as the hero
 // on a Mac, changing through every state without a cut. The timeline and
 // the wave follow the rhythm of real spoken lines (src/voice.json); what you
-// hear is a wordless voice-like tone shaped by that rhythm, not the speech.
+// hear is only music and interface sounds: the wave itself is silent.
 
 import React from "react";
 import { AbsoluteFill, Audio, Img, Sequence, staticFile } from "remotion";
@@ -606,13 +606,6 @@ const Outro: React.FC = () => {
 
 // ============================================================ sound
 
-/** 0…1: someone is talking at frame f (the music dips under the voice). */
-const talking = (f: number) =>
-  Math.max(
-    ...SPOKEN.map((b) => ramp(f, b.v - 8, b.v) * (1 - ramp(f, b.v + len(b.clip), b.v + len(b.clip) + 12))),
-    ramp(f, HF.v - 8, HF.v) * (1 - ramp(f, HF.end - 10, HF.end + 4)),
-  );
-
 const UI: [string, number, number][] = [
   ["thud.wav", 3, 0.5], ["thud.wav", 15, 0.4],
   ["whoosh.wav", T.macIn, 0.35],
@@ -630,18 +623,10 @@ const UI: [string, number, number][] = [
   ["chime.wav", T.outro + 10, 0.55],
 ];
 
-/** The wordless voice: present, never louder than the music's melody. */
-const VOICE_VOLUME = 0.42;
-
 const Sound: React.FC = () => (
   <>
-    <Audio src={staticFile("sfx/music.wav")} volume={(f) => 0.55 * (1 - 0.3 * talking(f))} />
-    {SPOKEN.map((b) => (
-      <Sequence key={b.clip} from={b.v} layout="none"><Audio src={staticFile(`sfx/voice-${b.clip}.wav`)} volume={VOICE_VOLUME} /></Sequence>
-    ))}
-    <Sequence from={HF.v} durationInFrames={HF.end - HF.v + 4} layout="none">
-      <Audio src={staticFile("sfx/voice-handsfree.wav")} volume={(f) => VOICE_VOLUME * (1 - ramp(f, HF.end - HF.v - 14, HF.end - HF.v + 2))} />
-    </Sequence>
+    {/* The wave plays silently: only the music and the interface sounds are heard. */}
+    <Audio src={staticFile("sfx/music.wav")} volume={0.55} />
     {UI.map(([file, at, volume], i) => (
       <Sequence key={i} from={at} layout="none">
         <Audio src={staticFile(`sfx/${file}`)} volume={volume} />
