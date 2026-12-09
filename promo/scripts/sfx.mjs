@@ -120,15 +120,17 @@ function noiseBurst(x, start, dur, amp, hp = 2000) {
 { const x = buf(2.6); [880, 1108.7, 1318.5, 1760].forEach((f, i) => bell(x, i * 0.035, f, 0.4, 0.9)); bell(x, 0, 440, 0.25, 1.2);
   wav("chime.wav", normalize(x, 0.7)); }
 
-// ---- music bed: a warm pad with a soft pulse, 12 s
+// ---- music bed: a warm pad with a soft pulse, 24 s
 
 {
-  const dur = 12.2;
+  const dur = 24.2;
   const L = buf(dur), R = buf(dur);
   const chords = [
-    { at: 0, notes: [110, 164.81, 246.94, 277.18, 329.63] },     // A add9
-    { at: 5.0, notes: [92.5, 138.59, 220, 277.18, 329.63] },      // F#m7
-    { at: 8.8, notes: [110, 164.81, 220, 277.18, 329.63, 493.88] }, // A, brighter for the ending
+    { at: 0, notes: [110, 164.81, 246.94, 277.18, 329.63] },        // A add9
+    { at: 5.6, notes: [92.5, 138.59, 220, 277.18, 329.63] },         // F#m7
+    { at: 11.2, notes: [73.42, 146.83, 220, 277.18, 369.99] },       // D maj7
+    { at: 16.4, notes: [82.41, 123.47, 207.65, 246.94, 329.63] },    // E
+    { at: 20.4, notes: [110, 164.81, 220, 277.18, 329.63, 493.88] }, // A, brighter for the ending
   ];
   for (let c = 0; c < chords.length; c++) {
     const { at, notes } = chords[c];
@@ -150,10 +152,10 @@ function noiseBurst(x, start, dur, amp, hp = 2000) {
       }
     }
   }
-  lowpass(L, (t) => 900 + 700 * Math.min(1, t / 10)); lowpass(R, (t) => 900 + 700 * Math.min(1, t / 10));
+  lowpass(L, (t) => 900 + 700 * Math.min(1, t / 20)); lowpass(R, (t) => 900 + 700 * Math.min(1, t / 20));
   // soft pulse at 100 bpm from the moment the Mac appears until the logo
   const beat = 60 / 100;
-  for (let b = 0.74; b < 10.2; b += beat) {
+  for (let b = 0.74; b < 21.6; b += beat) {
     const s = Math.round(b * SR); let ph = 0;
     for (let i = s; i < Math.min(L.length, s + 0.4 * SR); i++) {
       const t = (i - s) / SR; const f = 48 + 40 * Math.exp(-t * 30); ph += (2 * Math.PI * f) / SR;
@@ -165,7 +167,7 @@ function noiseBurst(x, start, dur, amp, hp = 2000) {
     for (let i = 0; i < n.length && o + i < L.length; i++) { L[o + i] += 0.05 * n[i]; R[o + i] += 0.04 * n[i]; }
   }
   // fade the tail
-  for (let i = 0; i < L.length; i++) { const t = i / SR; const g = t < 0.3 ? t / 0.3 : t > 11 ? Math.max(0, (dur - t) / (dur - 11)) : 1; L[i] *= g; R[i] *= g; }
+  for (let i = 0; i < L.length; i++) { const t = i / SR; const g = t < 0.3 ? t / 0.3 : t > 22.6 ? Math.max(0, (dur - t) / (dur - 22.6)) : 1; L[i] *= g; R[i] *= g; }
   let m = 0; for (let i = 0; i < L.length; i++) m = Math.max(m, Math.abs(L[i]), Math.abs(R[i]));
   for (let i = 0; i < L.length; i++) { L[i] *= 0.8 / m; R[i] *= 0.8 / m; }
   wav("music.wav", L, R);

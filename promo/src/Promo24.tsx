@@ -1,5 +1,7 @@
 // Utter promo, 24 s: dark and flat, serif headlines, the island as the hero
-// on a Mac, changing through every state without a cut. Speech-paced.
+// on a Mac, changing through every state without a cut. Every dictation is
+// heard: the timeline is built from the recorded lines (src/voice.json), and
+// the island's wave and live words follow the voice.
 
 import React from "react";
 import { AbsoluteFill, Audio, Img, Sequence, staticFile } from "remotion";
@@ -7,6 +9,7 @@ import {
   AppBadge, Band, bloomStyle, C, clamp, DoneMark, easeOut, FONT, FPS, Island, Key as LKey, Keycap, L, Layout, layoutAt,
   lerp, Lock, measure, noteWidth, NoteRow, popStyle, ramp, smooth, S, sp, Timer, useF, voice, VoiceWave,
 } from "./kit";
+import VOICE from "./voice.json";
 
 const D = {
   canvas: "#0A0A0B",
@@ -21,24 +24,44 @@ const D = {
 const SERIF = 'ui-serif, "New York", Georgia, serif';
 const MONO = 'ui-monospace, "SF Mono", Menlo, monospace';
 
-// ============================================================ timeline (60 fps, 24 s)
+// ============================================================ the spoken lines
+
+type Clip = keyof typeof VOICE;
+const len = (c: Clip) => VOICE[c].frames;
+
+/** One dictation: the island opens at `a`, the voice starts at `v`, it's done at `done`. */
+type Beat = { clip: Clip; text: string; a: number; v: number; done: number; glyph: string };
+const beat = (clip: Clip, text: string, a: number, glyph: string, tail = 10): Beat =>
+  ({ clip, text, a, v: a + 3, done: a + 3 + len(clip) + tail, glyph });
+
+// ============================================================ timeline (60 fps, 24 s), built from the voice
+
+const MAIN = beat("main", "Ship the new onboarding Thursday and loop in Priya on the copy", 84, "doc", 24);
+const closeA = MAIN.done + 36;
+const apps = closeA + 6;
+const MAIL = beat("mail", "Can you send the copy by Wednesday?", apps + 4, "mail", 8);
+const CHAT = beat("chat", "Demo's ready, pushing it now.", MAIL.done + 6, "chat", 8);
+const appsClose = CHAT.done + 11;
+const hf = appsClose + 6;
+const HF = { a: hf, v: hf + 2, lock: hf + 12, end: hf + 70 };
+const SMART = beat("messy", "Meet at 5, no, 6, and uh, bring the, the deck", HF.end, "doc");
+const LIST = beat("list", "First the deck, second the demo, third the launch post", SMART.done + 8, "doc");
+const CARD = { ...beat("card", "Pick up milk and eggs on the way home.", LIST.done + 8, "doc", 0) };
+const cardAt = CARD.v + len("card") + 6;
+const click = cardAt + 28, copied = click + 6;
+const quiet = copied + 14, nothing = quiet + 42;
+const macOut = nothing + 34;
+
 export const T = {
-  hookOut: 74,
-  macIn: 70,
-  open: 150, type: 162, rate: 17, release: 396, done: 438, paste: 442, closeA: 516,
-  apps: 530, appDict: [[540, 572], [588, 620], [636, 668]] as [number, number][], appsClose: 688,
-  hf: 700, lock: 716,
-  smart: 790, smartDone: 820,
-  lists: 880, listsDone: 910,
-  card: 970, click: 1012, copied: 1018,
-  quiet: 1060, nothing: 1090,
-  macOut: 1146,
-  words: [1158, 1186, 1214, 1242],
-  wordsOut: 1272,
-  topOpen: 1152, topDone: 1336,
-  outro: 1268,
+  hookOut: 44, macIn: 38, head1: 46,
+  closeA, apps, appsClose, cardAt, click, copied, quiet, nothing, macOut,
+  words: [macOut + 10, macOut + 34, macOut + 58],
+  wordsOut: macOut + 84,
+  topOpen: macOut + 6,
+  outro: macOut + 80,
 };
 export const DURATION = 1440;
+const SPOKEN: Beat[] = [MAIN, MAIL, CHAT, SMART, LIST, CARD];
 
 export const Promo24: React.FC = () => {
   const f = useF();
@@ -68,14 +91,26 @@ const swap = (f: number, inAt: number, outAt: number, dist = 50): React.CSSPrope
 const fadeBetween = (f: number, a: number, b: number) => ramp(f, a, a + 8) * (1 - ramp(f, b, b + 8));
 const shown = (f: number, a: number, b: number) => f >= a && f < b + 8;
 
+const wordIn = (f: number, at: number): React.CSSProperties => {
+  const p = sp(f, at, S.bloom);
+  return { display: "inline-block", marginRight: 4, opacity: clamp(p * 1.4), filter: `blur(${(1 - clamp(p)) * 4}px)`, transform: `translateY(${(1 - p) * 6}px)` };
+};
 const cascade = (text: string, f: number, at: number, step = 1.2) =>
-  text.split(" ").map((w, i) => {
-    const p = sp(f, at + i * step, S.bloom);
-    return (
-      <span key={i} style={{ display: "inline-block", marginRight: 4, opacity: clamp(p * 1.4), filter: `blur(${(1 - clamp(p)) * 4}px)`,
-        transform: `translateY(${(1 - p) * 6}px)` }}>{w}</span>
-    );
-  });
+  text.split(" ").map((w, i) => <span key={i} style={wordIn(f, at + i * step)}>{w}</span>);
+
+/** Loudness of a recorded line at time t (seconds), 0 outside it. */
+const levelOf = (clip: Clip, start: number, until = Infinity) => (t: number) => {
+  const fr = t * FPS - start;
+  const lv = VOICE[clip].level;
+  if (fr < 0 || fr >= lv.length || t * FPS > until) return 0;
+  return lv[Math.floor(fr)];
+};
+
+/** How much of a beat's text is on screen at frame f: typed along with the voice. */
+const typedOf = (b: Beat, f: number) => {
+  const start = b.v + 4, end = b.v + len(b.clip) - 2;
+  return clamp((f - start) / (end - start)) * b.text.length;
+};
 
 // ============================================================ 1 · hook
 
@@ -86,8 +121,8 @@ const Hook: React.FC = () => {
     <AbsoluteFill style={{ alignItems: "center", justifyContent: "center", fontFamily: SERIF, fontSize: 150, lineHeight: 1.04,
       letterSpacing: "-0.028em", fontWeight: 500, textAlign: "center",
       opacity: 1 - clamp(out * 1.5), filter: `blur(${out * 16}px)`, transform: `translateY(${-out * 60}px)` }}>
-      <div style={{ ...swap(f, 4, Infinity, 70), color: D.ink }}>Typing is slow.</div>
-      <div style={{ ...swap(f, 26, Infinity, 70), color: D.faint }}>Talking isn't.</div>
+      <div style={{ ...swap(f, 3, Infinity, 70), color: D.ink }}>Typing is slow.</div>
+      <div style={{ ...swap(f, 15, Infinity, 70), color: D.faint }}>Talking isn't.</div>
     </AbsoluteFill>
   );
 };
@@ -95,15 +130,15 @@ const Hook: React.FC = () => {
 // ============================================================ 2 · the Mac
 
 const HEADS = [
-  { at: 78, title: "The notch on your Mac now listens.", body: "Meet Utter: free voice dictation for Mac." },
-  { at: T.open, title: "Hold fn and talk.", body: "Your words appear in the notch as you say them." },
-  { at: T.done, title: "Let go. It's typed where you are.", body: "Right at your cursor. No copy and paste." },
-  { at: T.apps, title: "Works in every app.", body: "Mail, chat, code. Anywhere there's a cursor." },
-  { at: T.hf, title: "Long thought? Go hands-free.", body: "Double-tap fn and keep talking." },
-  { at: T.smart, title: "Say it messy. Get it clean.", body: "Corrections, ums and repeats, fixed on your Mac." },
-  { at: T.lists, title: "Say a list. Get a list.", body: "First, second, third becomes bullet points." },
-  { at: T.card, title: "No text field? Nothing's lost.", body: "Your words wait in the notch. Copy in one click." },
-  { at: T.quiet, title: "Silence stays silent.", body: "Noise never turns into made-up words." },
+  { at: T.head1, title: "The notch on your Mac now listens.", body: "Meet Utter: free voice dictation for Mac." },
+  { at: MAIN.a, title: "Hold fn and talk.", body: "Your words appear in the notch as you say them." },
+  { at: MAIN.done, title: "Let go. It's typed where you are.", body: "Right at your cursor. No copy and paste." },
+  { at: apps, title: "Works in every app.", body: "Mail, chat, code. Anywhere there's a cursor." },
+  { at: HF.a, title: "Long thought? Go hands-free.", body: "Double-tap fn and keep talking." },
+  { at: SMART.a, title: "Say it messy. Get it clean.", body: "Corrections, ums and repeats, fixed on your Mac." },
+  { at: LIST.a, title: "Say a list. Get a list.", body: "First, second, third becomes bullet points." },
+  { at: CARD.a, title: "No text field? Nothing's lost.", body: "Your words wait in the notch. Copy in one click." },
+  { at: quiet, title: "Silence stays silent.", body: "Noise never turns into made-up words." },
 ];
 
 const Header: React.FC<{ f: number }> = ({ f }) => (
@@ -165,7 +200,6 @@ const Window: React.FC<{ title: string; style?: React.CSSProperties; children?: 
 );
 
 const PASTED = "Ship the new onboarding Thursday, and loop in Priya on the copy.";
-const LIVE = "Ship the new onboarding Thursday and loop in Priya on the copy";
 
 /** A word struck out as the formatter drops it. */
 const Strike: React.FC<{ f: number; at: number; children: string }> = ({ f, at, children }) => {
@@ -181,44 +215,59 @@ const Label: React.FC<{ children: string; blue?: boolean; style?: React.CSSPrope
   <div style={{ fontFamily: MONO, fontSize: 9.5, letterSpacing: "0.08em", color: blue ? D.accent : "rgba(235,235,245,.42)", marginBottom: 6, ...style }}>{children}</div>
 );
 
-/** You said → Utter typed, side by side. */
-const BeforeAfter: React.FC<{ f: number; doneAt: number; said: React.ReactNode; typed: React.ReactNode }> = ({ f, doneAt, said, typed }) => (
+/** "You said", written in as the voice says it (words marked `~` get struck out once Utter is done). */
+const Said: React.FC<{ f: number; b: Beat; words: string[] }> = ({ f, b, words }) => {
+  const start = b.v + 2, end = b.v + len(b.clip) - 6;
+  let k = 0;
+  return (
+    <>{words.map((w, i) => {
+      const at = start + (i / words.length) * (end - start);
+      const cut = w.startsWith("~");
+      const text = cut ? w.slice(1) : w;
+      const strikeAt = b.done - 8 + 4 * (cut ? k++ : 0);
+      return (
+        <span key={i} style={{ ...wordIn(f, at), marginRight: 4 }}>
+          {cut ? <Strike f={f} at={strikeAt}>{text}</Strike> : text}
+        </span>
+      );
+    })}</>
+  );
+};
+
+const BeforeAfter: React.FC<{ f: number; b: Beat; said: string[]; typed: React.ReactNode }> = ({ f, b, said, typed }) => (
   <div style={{ display: "flex", gap: 18 }}>
-    <div style={{ flex: 1 }}><Label>YOU SAID</Label><div style={{ color: "rgba(235,235,245,.5)" }}>{said}</div></div>
+    <div style={{ flex: 1 }}><Label>YOU SAID</Label><div style={{ color: "rgba(235,235,245,.62)" }}><Said f={f} b={b} words={said} /></div></div>
     <div style={{ width: 0.5, background: "rgba(255,255,255,.1)" }} />
-    <div style={{ flex: 1 }}><Label blue style={{ opacity: ramp(f, doneAt, doneAt + 6) }}>UTTER TYPED</Label>
-      <div style={{ fontWeight: 500 }}>{f >= doneAt && typed}</div></div>
+    <div style={{ flex: 1 }}><Label blue style={{ opacity: ramp(f, b.done, b.done + 6) }}>UTTER TYPED</Label>
+      <div style={{ fontWeight: 500 }}>{f >= b.done && typed}</div></div>
   </div>
 );
 
 const Doc: React.FC<{ f: number }> = ({ f }) => {
-  const focused = 1 - smooth(ramp(f, T.card, T.card + 14)) + smooth(ramp(f, T.quiet, T.quiet + 14));
-  const present = 1 - smooth(ramp(f, T.apps, T.apps + 14)) + smooth(ramp(f, T.appsClose, T.appsClose + 14));
-  const highlight = ramp(f, T.paste, T.paste + 6) * (1 - ramp(f, T.paste + 40, T.paste + 70));
+  const focused = 1 - smooth(ramp(f, CARD.a, CARD.a + 14)) + smooth(ramp(f, quiet, quiet + 14));
+  const present = 1 - smooth(ramp(f, apps, apps + 14)) + smooth(ramp(f, appsClose, appsClose + 14));
+  const paste = MAIN.done + 3;
+  const highlight = ramp(f, paste, paste + 6) * (1 - ramp(f, paste + 40, paste + 70));
   const layer: React.CSSProperties = { position: "absolute", left: 18, right: 18, top: 14 };
-  const s = T.smart, l = T.lists;
   return (
-    <Window title="Launch notes" focus={0}
+    <Window title="Launch notes"
       style={{ left: "50%", top: 112, width: 480, height: 250, transform: `translateX(-50%) scale(${0.97 + 0.03 * focused}) translateY(${(1 - present) * 20}px)`,
         opacity: (0.3 + 0.7 * focused) * present }}>
-      <div style={{ ...layer, opacity: fadeBetween(f, 0, T.paste - 8) + fadeBetween(f, T.appsClose, s - 4) + fadeBetween(f, T.quiet, 99999) }}>
+      <div style={{ ...layer, opacity: fadeBetween(f, 0, paste - 8) + fadeBetween(f, appsClose, SMART.a - 4) + fadeBetween(f, quiet, 99999) }}>
         <span style={{ color: "rgba(235,235,245,.32)" }}>Start writing…</span><Caret f={f} />
       </div>
-      <div style={{ ...layer, opacity: f < T.paste ? 0 : 1 - ramp(f, T.apps, T.apps + 8) }}>
-        <span style={{ background: `rgba(100,210,255,${0.2 * highlight})`, borderRadius: 3 }}>{cascade(PASTED, f, T.paste)}</span><Caret f={f} />
+      <div style={{ ...layer, opacity: f < paste ? 0 : 1 - ramp(f, apps, apps + 8) }}>
+        <span style={{ background: `rgba(100,210,255,${0.2 * highlight})`, borderRadius: 3 }}>{cascade(PASTED, f, paste)}</span><Caret f={f} />
       </div>
-      <div style={{ ...layer, opacity: f < s ? 0 : fadeBetween(f, s + 2, l - 4) }}>
-        <BeforeAfter f={f} doneAt={T.smartDone}
-          said={<><Strike f={f} at={s + 8}>um so</Strike> we meet at <Strike f={f} at={s + 13}>5, no,</Strike> 6 and <Strike f={f} at={s + 18}>uh</Strike> bring the <Strike f={f} at={s + 22}>the</Strike> deck</>}
-          typed={cascade("We meet at 6 and bring the deck.", f, T.smartDone + 2)} />
+      <div style={{ ...layer, opacity: f < SMART.a ? 0 : fadeBetween(f, SMART.a + 2, LIST.a - 4) }}>
+        <BeforeAfter f={f} b={SMART} said={["meet", "at", "~5,", "~no,", "6", "and", "~uh", "bring", "the", "~the", "deck"]}
+          typed={cascade("Meet at 6 and bring the deck.", f, SMART.done + 2)} />
       </div>
-      <div style={{ ...layer, opacity: f < l ? 0 : fadeBetween(f, l + 2, T.quiet - 6) }}>
-        <BeforeAfter f={f} doneAt={T.listsDone}
-          said={<>for Friday <Strike f={f} at={l + 8}>first</Strike> the deck <Strike f={f} at={l + 13}>second</Strike> the demo <Strike f={f} at={l + 18}>and third</Strike> the launch post</>}
+      <div style={{ ...layer, opacity: f < LIST.a ? 0 : fadeBetween(f, LIST.a + 2, quiet - 6) }}>
+        <BeforeAfter f={f} b={LIST} said={["~first", "the", "deck", "~second", "the", "demo", "~third", "the", "launch", "post"]}
           typed={<>
-            <div>{cascade("For Friday:", f, T.listsDone + 2)}</div>
             {["The deck", "The demo", "The launch post"].map((item, i) => {
-              const p = sp(f, T.listsDone + 6 + i * 5, S.bloom);
+              const p = sp(f, LIST.done + 2 + i * 5, S.bloom);
               return <div key={item} style={{ opacity: clamp(p * 1.4), transform: `translateX(${(1 - p) * -10}px)` }}><span style={{ color: D.accent, marginRight: 8 }}>•</span>{item}</div>;
             })}
           </>} />
@@ -227,24 +276,24 @@ const Doc: React.FC<{ f: number }> = ({ f }) => {
   );
 };
 
-// ---- works in every app: three windows, three quick dictations
+// ---- works in every app
 
 const APPS = [
-  { glyph: "mail", title: "New Message", text: "Hi Priya, can you send the final copy by Wednesday?" },
-  { glyph: "chat", title: "#launch", text: "Demo is ready, pushing it to staging now." },
-  { glyph: "code", title: "upload.ts", text: "// Retry twice, then show an error" },
+  { glyph: "mail", title: "New Message", b: MAIL },
+  { glyph: "chat", title: "#launch", b: CHAT },
+  { glyph: "code", title: "upload.ts", b: null },
 ];
 
 const Apps: React.FC<{ f: number }> = ({ f }) => {
-  const vis = fadeBetween(f, T.apps + 4, T.appsClose);
+  const vis = fadeBetween(f, apps + 4, appsClose);
   if (vis <= 0) return null;
   const w = 200, gap = 12, x0 = (INNER / MS - (3 * w + 2 * gap)) / 2;
   return (
     <>
       {APPS.map((a, i) => {
-        const [start, done] = T.appDict[i];
-        const appear = sp(f, T.apps + 4 + i * 4, S.soft);
-        const focus = ramp(f, start - 6, start) * (1 - ramp(f, done + 14, done + 24));
+        const appear = sp(f, apps + 4 + i * 4, S.soft);
+        const focus = a.b ? ramp(f, a.b.a - 6, a.b.a) * (1 - ramp(f, a.b.done + 14, a.b.done + 24)) : 0;
+        const body = a.b && (f >= a.b.done + 2 ? cascade(a.b.text, f, a.b.done + 2, 0.9) : focus > 0.5 ? <Caret f={f} /> : null);
         return (
           <Window key={a.title} title={a.title} focus={focus} dark={a.glyph === "code"}
             style={{ left: x0 + i * (w + gap), top: 100, width: w, height: 170, opacity: vis * clamp(appear * 1.3),
@@ -258,17 +307,16 @@ const Apps: React.FC<{ f: number }> = ({ f }) => {
                 <span style={{ alignSelf: "flex-start", fontSize: 11.5, lineHeight: "16px", padding: "4px 9px", borderRadius: 10, background: "rgba(255,255,255,.08)", color: "rgba(235,235,245,.7)" }}>How's the demo?</span>
               </div>
             )}
-            {a.glyph === "code" && (
-              <div style={{ fontFamily: MONO, fontSize: 11, lineHeight: "17px", color: "rgba(235,235,245,.45)", marginBottom: 2 }}>
+            {a.glyph === "code" ? (
+              <div style={{ fontFamily: MONO, fontSize: 11, lineHeight: "17px", color: "rgba(235,235,245,.45)" }}>
                 <div><span style={{ color: "#c678dd" }}>async</span> <span style={{ color: "#61afef" }}>upload</span>(file) {"{"}</div>
+                <div style={{ paddingLeft: 14, color: "#7f848e" }}>// Retry, then fail</div>
+                <div style={{ paddingLeft: 14 }}><span style={{ color: "#c678dd" }}>await</span> <span style={{ color: "#61afef" }}>retry</span>(send, 2)</div>
+                <div>{"}"}</div>
               </div>
+            ) : (
+              <div style={{ fontSize: 13, lineHeight: "19px", color: D.ink }}>{body}</div>
             )}
-            <div style={{ fontSize: a.glyph === "code" ? 11 : 13, fontFamily: a.glyph === "code" ? MONO : FONT, lineHeight: a.glyph === "code" ? "17px" : "19px",
-              color: a.glyph === "code" ? "#7f848e" : D.ink, paddingLeft: a.glyph === "code" ? 14 : 0 }}>
-              {f >= done + 2 ? cascade(a.text, f, done + 2, 0.9) : focus > 0.5 ? <Caret f={f} /> : null}
-            </div>
-            {a.glyph === "code" && <div style={{ fontFamily: MONO, fontSize: 11, lineHeight: "17px", color: "rgba(235,235,245,.45)" }}>
-              <div style={{ paddingLeft: 14 }}><span style={{ color: "#c678dd" }}>await</span> <span style={{ color: "#61afef" }}>retry</span>(send, 2)</div><div>{"}"}</div></div>}
           </Window>
         );
       })}
@@ -278,55 +326,49 @@ const Apps: React.FC<{ f: number }> = ({ f }) => {
 
 // ---- the island's whole life on the Mac
 
-const typedAt = (f: number) => clamp(((f - T.type) * T.rate) / FPS, 0, LIVE.length);
-const liveW = (f: number) => {
-  const n = typedAt(f);
-  return Math.min(Math.max(345, measure(LIVE.slice(0, Math.floor(n)), "400 14px", 0.1) + (n % 1) * 8 + 40), 440);
+const R = (w: number, h: number, r = 20): Layout => ({ w, h, r, s: 6 });
+const liveW = (b: Beat, f: number) => {
+  const n = typedOf(b, f);
+  return Math.min(Math.max(345, measure(b.text.slice(0, Math.floor(n)), "400 14px", 0.1) + (n % 1) * 8 + 40), 440);
 };
 const HF_NOTE = "Hands-free on. Tap fn when you're done.";
 const NOTHING = "Didn't catch that. Try again.";
-const CARD_TEXT = "Pick up milk, eggs and coffee on the way home.";
-const R = (w: number, h: number, r = 20): Layout => ({ w, h, r, s: 6 });
 
-const KEYS: LKey[] = [
-  { at: T.open, to: L.compact, cfg: S.open },
-  { at: T.type, to: (f) => R(liveW(f), 110), cfg: S.morph },
-  { at: T.done, to: L.done, cfg: S.morph },
-  { at: T.closeA, to: L.notch, cfg: S.close },
-  ...T.appDict.flatMap(([a, d], i): LKey[] => [
-    { at: a, to: L.compact, cfg: i === 0 ? S.open : S.morph },
-    { at: d, to: L.done, cfg: S.morph },
-  ]),
-  { at: T.appsClose, to: L.notch, cfg: S.close },
-  { at: T.hf, to: L.compact, cfg: S.open },
-  { at: T.lock, to: R(Math.max(345, noteWidth(HF_NOTE, true, true)), 100), cfg: S.morph },
-  { at: T.smart, to: L.compact, cfg: S.morph },
-  { at: T.smartDone, to: L.done, cfg: S.morph },
-  { at: T.lists, to: L.compact, cfg: S.morph },
-  { at: T.listsDone, to: L.done, cfg: S.morph },
-  { at: T.card, to: { w: 420, h: 218, r: 26, s: 6 }, cfg: S.open },
-  { at: T.copied, to: R(Math.max(345, noteWidth("Copied to clipboard", false, true, 46)), 63), cfg: S.morph },
-  { at: T.quiet, to: L.compact, cfg: S.morph },
-  { at: T.nothing, to: R(Math.max(345, noteWidth(NOTHING, false, true)), 63), cfg: S.morph },
-  { at: T.macOut - 4, to: L.notch, cfg: S.close },
+/** Open, grow with the words, then shrink to the done check. */
+const spokenKeys = (b: Beat, opening: boolean, toDone = true): LKey[] => [
+  { at: b.a, to: L.compact, cfg: opening ? S.open : S.morph },
+  { at: b.v + 4, to: (f) => R(liveW(b, f), 110), cfg: S.morph },
+  ...(toDone ? [{ at: b.done, to: L.done, cfg: S.morph }] : []),
 ];
 
-/** Talking: loud from the first word until just before letting go. */
-const speaking = (a: number, b: number) => (t: number) => {
-  const fr = t * FPS;
-  return voice(t) * ramp(fr, a, a + 10) * (1 - ramp(fr, b - 14, b));
-};
+const KEYS: LKey[] = [
+  ...spokenKeys(MAIN, true),
+  { at: closeA, to: L.notch, cfg: S.close },
+  ...spokenKeys(MAIL, true),
+  ...spokenKeys(CHAT, false),
+  { at: appsClose, to: L.notch, cfg: S.close },
+  { at: HF.a, to: L.compact, cfg: S.open },
+  { at: HF.lock, to: R(Math.max(345, noteWidth(HF_NOTE, true, true)), 100), cfg: S.morph },
+  ...spokenKeys(SMART, false),
+  ...spokenKeys(LIST, false),
+  ...spokenKeys(CARD, false, false),
+  { at: cardAt, to: { w: 420, h: 196, r: 26, s: 6 }, cfg: S.morph },
+  { at: copied, to: R(Math.max(345, noteWidth("Copied to clipboard", false, true, 46)), 63), cfg: S.morph },
+  { at: quiet, to: L.compact, cfg: S.morph },
+  { at: nothing, to: R(Math.max(345, noteWidth(NOTHING, false, true)), 63), cfg: S.morph },
+  { at: macOut - 4, to: L.notch, cfg: S.close },
+];
 
-const LiveLine: React.FC<{ f: number; width: number }> = ({ f, width }) => {
-  const typed = typedAt(f);
+const LiveLine: React.FC<{ f: number; b: Beat; width: number; outAt: number }> = ({ f, b, width, outAt }) => {
+  const typed = typedOf(b, f);
   const whole = Math.floor(typed), partial = typed - whole;
-  const shownText = LIVE.slice(0, whole), next = LIVE[whole] ?? "";
+  const shownText = b.text.slice(0, whole), next = b.text[whole] ?? "";
   const available = width - 40;
   const lineW = measure(shownText, "400 14px", 0.1) + partial * measure(next, "400 14px", 0.1);
   const overflow = Math.max(0, lineW - available);
   return (
     <div style={{ position: "absolute", top: 78, left: 20, width: available, height: 20, overflow: "hidden",
-      WebkitMaskImage: overflow > 1 ? "linear-gradient(90deg, transparent 0, #000 16%)" : "none", opacity: 1 - ramp(f, T.done, T.done + 6) }}>
+      WebkitMaskImage: overflow > 1 ? "linear-gradient(90deg, transparent 0, #000 16%)" : "none", opacity: 1 - ramp(f, outAt, outAt + 6) }}>
       <div style={{ position: "absolute", top: 1, left: overflow > 0 ? -overflow : (available - lineW) / 2, whiteSpace: "pre", fontSize: 14,
         letterSpacing: 0.1, color: "rgba(255,255,255,.66)" }}>{shownText}<span style={{ opacity: partial }}>{next}</span></div>
     </div>
@@ -340,59 +382,53 @@ const Wave: React.FC<{ f: number; w: number; inAt: number; outAt: number; level:
     </div>
   ) : null;
 
-/** One plain dictation: talk, write, done. Used for the quick ones. */
-const Quick: React.FC<{ f: number; w: number; a: number; d: number; end: number; glyph: string; talk?: boolean }> = ({ f, w, a, d, end, glyph, talk = true }) => {
-  const done = sp(f, d, S.morph) - sp(f, end, S.morph);
+/** A dictation inside the island: app, timer, the voice's wave, its words, then writing and the check. */
+const Spoken: React.FC<{ f: number; w: number; b: Beat; end: number; withDone?: boolean }> = ({ f, w, b, end, withDone = true }) => {
+  const spoke = b.v + len(b.clip);
+  const doneAt = withDone ? b.done : end;
+  const dn = withDone ? sp(f, b.done, S.morph) - sp(f, end, S.morph) : 0;
   return (
     <>
-      {shown(f, a, end) && (
-        <Band height={32 + 6 * done} left={<div style={bloomStyle(f, a, end)}><AppBadge glyph={glyph} /></div>}
-          right={f < d ? <div style={bloomStyle(f, a, d)}><Timer f={f} start={a} end={talk ? d - 10 : a} /></div>
-            : <div style={popStyle(f, d, end)}><DoneMark /></div>} />
+      {shown(f, b.a, end) && (
+        <Band height={32 + 6 * dn} left={<div style={bloomStyle(f, b.a, end)}><AppBadge glyph={b.glyph} /></div>}
+          right={f < doneAt || !withDone ? <div style={bloomStyle(f, b.a, doneAt)}><Timer f={f} start={b.a} end={spoke + 2} /></div>
+            : <div style={popStyle(f, b.done, end)}><DoneMark /></div>} />
       )}
-      <Wave f={f} w={w} inAt={a} outAt={d} level={talk ? speaking(a + 2, d - 10) : () => 0} writing={talk ? smooth(ramp(f, d - 12, d - 2)) : 1} />
+      <Wave f={f} w={w} inAt={b.a} outAt={doneAt} level={levelOf(b.clip, b.v)} writing={withDone ? smooth(ramp(f, spoke + 2, spoke + 14)) : 0} />
+      {shown(f, b.v + 4, doneAt) && <LiveLine f={f} b={b} width={w} outAt={doneAt} />}
     </>
   );
 };
 
+const CARD_TEXT = CARD.text;
+
 const MacIsland: React.FC<{ f: number }> = ({ f }) => {
   const l = layoutAt(f, L.notch, KEYS);
-  const sh = ramp(f, T.nothing + 2, T.nothing + 27);
+  const sh = ramp(f, nothing + 2, nothing + 27);
   const shake = sh > 0 && sh < 1 ? Math.sin(sh * Math.PI * 6) * 5 * (1 - sh) : 0;
-  const press = ramp(f, T.click, T.click + 3) * (1 - ramp(f, T.click + 4, T.click + 8));
-  const doneA = sp(f, T.done, S.morph) - sp(f, T.closeA, S.close);
+  const press = ramp(f, click, click + 3) * (1 - ramp(f, click + 4, click + 8));
+  const noise = (t: number) => { const fr = t * FPS; return fr > quiet + 2 && fr < quiet + 38 ? 0.12 + 0.12 * Math.abs(Math.sin(fr * 1.7)) : 0; };
   return (
     <Island l={l} x={shake}>
-      {/* talk → done */}
-      {shown(f, T.open, T.closeA) && (
-        <Band height={32 + 6 * doneA}
-          left={<div style={bloomStyle(f, T.open, T.closeA)}><AppBadge glyph="doc" /></div>}
-          right={f < T.done ? <div style={bloomStyle(f, T.open, T.done)}><Timer f={f} start={T.open} end={T.release} /></div>
-            : <div style={popStyle(f, T.done, T.closeA)}><DoneMark /></div>} />
-      )}
-      <Wave f={f} w={l.w} inAt={T.open} outAt={T.done} level={speaking(T.type - 6, T.release)} writing={smooth(ramp(f, T.release, T.release + 24))} />
-      {shown(f, T.type, T.done) && <LiveLine f={f} width={l.w} />}
-
-      {/* every app */}
-      {T.appDict.map(([a, d], i) => (
-        <Quick key={i} f={f} w={l.w} a={a} d={d} end={T.appDict[i + 1]?.[0] ?? T.appsClose} glyph={APPS[i].glyph} />
-      ))}
+      <Spoken f={f} w={l.w} b={MAIN} end={closeA} />
+      <Spoken f={f} w={l.w} b={MAIL} end={CHAT.a} />
+      <Spoken f={f} w={l.w} b={CHAT} end={appsClose} />
 
       {/* hands-free */}
-      {shown(f, T.hf, T.smart) && (
-        <Band height={32} left={<div style={bloomStyle(f, T.hf, T.smart)}><AppBadge glyph="doc" /></div>}
-          right={<div style={bloomStyle(f, T.hf, T.smart)}><Timer f={f - T.hf + 83 * FPS} start={0} locked={clamp(sp(f, T.lock, S.pop))} /></div>} />
+      {shown(f, HF.a, SMART.a) && (
+        <Band height={32} left={<div style={bloomStyle(f, HF.a, SMART.a)}><AppBadge glyph="doc" /></div>}
+          right={<div style={bloomStyle(f, HF.a, SMART.a)}><Timer f={f - HF.a + 83 * FPS} start={0} locked={clamp(sp(f, HF.lock, S.pop))} /></div>} />
       )}
-      <Wave f={f} w={l.w} inAt={T.hf} outAt={T.smart} level={(t) => voice(t + 3)} writing={0} />
-      {shown(f, T.lock, T.smart) && <NoteRow top={70} text={HF_NOTE} hint icon={<Lock size={10} color="rgba(255,255,255,.5)" />} style={bloomStyle(f, T.lock, T.smart)} />}
+      <Wave f={f} w={l.w} inAt={HF.a} outAt={SMART.a} level={levelOf("handsfree", HF.v, HF.end)} writing={0} />
+      {shown(f, HF.lock, SMART.a) && <NoteRow top={70} text={HF_NOTE} hint icon={<Lock size={10} color="rgba(255,255,255,.5)" />} style={bloomStyle(f, HF.lock, SMART.a)} />}
 
-      {/* smart formatting and lists: writing, then done */}
-      <Quick f={f} w={l.w} a={T.smart} d={T.smartDone} end={T.lists} glyph="doc" talk={false} />
-      <Quick f={f} w={l.w} a={T.lists} d={T.listsDone} end={T.card} glyph="doc" talk={false} />
+      <Spoken f={f} w={l.w} b={SMART} end={LIST.a} />
+      <Spoken f={f} w={l.w} b={LIST} end={CARD.a} />
+      <Spoken f={f} w={l.w} b={CARD} end={cardAt} withDone={false} />
 
       {/* no text field → copied */}
-      {shown(f, T.card, T.copied) && (
-        <div style={{ position: "absolute", inset: 0, padding: "42px 20px 18px", ...bloomStyle(f, T.card, T.copied) }}>
+      {shown(f, cardAt, copied) && (
+        <div style={{ position: "absolute", inset: 0, padding: "42px 20px 18px", ...bloomStyle(f, cardAt, copied) }}>
           <div style={{ fontSize: 13, fontWeight: 600, color: "rgba(255,255,255,.95)" }}>No text field selected</div>
           <div style={{ fontSize: 12, color: "rgba(255,255,255,.5)", marginTop: 2 }}>Click into any text field to paste it there.</div>
           <div style={{ marginTop: 12, padding: 12, borderRadius: 14, background: "rgba(255,255,255,.08)", boxShadow: "inset 0 0 0 1px rgba(255,255,255,.06)",
@@ -407,20 +443,20 @@ const MacIsland: React.FC<{ f: number }> = ({ f }) => {
           </div>
         </div>
       )}
-      {shown(f, T.copied, T.quiet) && (
-        <NoteRow top={32} text="Copied to clipboard" style={bloomStyle(f, T.copied, T.quiet)}
+      {shown(f, copied, quiet) && (
+        <NoteRow top={32} text="Copied to clipboard" style={bloomStyle(f, copied, quiet)}
           icon={<svg width="13" height="15" viewBox="0 0 20 24"><rect x="1.5" y="3" width="17" height="20" rx="3.5" fill="rgba(255,255,255,.75)" /><rect x="6" y="1" width="8" height="5" rx="2" fill="#fff" /></svg>}
           tail={<Keycap label="⌘V" />} />
       )}
 
-      {/* silence */}
-      {shown(f, T.quiet, T.nothing) && (
-        <Band height={32} left={<div style={bloomStyle(f, T.quiet, T.nothing)}><AppBadge glyph="doc" /></div>}
-          right={<div style={bloomStyle(f, T.quiet, T.nothing)}><Timer f={f} start={T.quiet} /></div>} />
+      {/* silence: only noise, so nothing is written */}
+      {shown(f, quiet, nothing) && (
+        <Band height={32} left={<div style={bloomStyle(f, quiet, nothing)}><AppBadge glyph="doc" /></div>}
+          right={<div style={bloomStyle(f, quiet, nothing)}><Timer f={f} start={quiet} /></div>} />
       )}
-      <Wave f={f} w={l.w} inAt={T.quiet} outAt={T.nothing} level={() => 0} writing={0} />
-      {shown(f, T.nothing, T.macOut - 4) && (
-        <NoteRow top={32} text={NOTHING} style={bloomStyle(f, T.nothing, T.macOut - 6)}
+      <Wave f={f} w={l.w} inAt={quiet} outAt={nothing} level={noise} writing={0} />
+      {shown(f, nothing, macOut - 4) && (
+        <NoteRow top={32} text={NOTHING} style={bloomStyle(f, nothing, macOut - 6)}
           icon={<svg width="15" height="14" viewBox="0 0 30 28">
             {[4, 10, 16, 22, 28].map((x, i) => <rect key={i} x={x - 1.6} y={14 - [4, 9, 12, 7, 3][i]} width="3.2" height={[8, 18, 24, 14, 6][i]} rx="1.6" fill={C.orange} />)}
             <path d="M3 25L27 3" stroke="#000" strokeWidth="5" /><path d="M3 25L27 3" stroke={C.orange} strokeWidth="2.6" strokeLinecap="round" />
@@ -430,14 +466,15 @@ const MacIsland: React.FC<{ f: number }> = ({ f }) => {
   );
 };
 
+/** The pointer that clicks Copy, in points on the Mac. */
 const Pointer: React.FC<{ f: number }> = ({ f }) => {
-  if (f < T.card + 8 || f > T.copied + 14) return null;
-  const move = smooth(ramp(f, T.card + 10, T.click - 4));
-  const press = ramp(f, T.click, T.click + 3) * (1 - ramp(f, T.click + 4, T.click + 8));
-  const x = lerp(590, 483, move), y = lerp(330, 186, move);
+  if (f < cardAt + 4 || f > copied + 14) return null;
+  const move = smooth(ramp(f, cardAt + 6, click - 4));
+  const press = ramp(f, click, click + 3) * (1 - ramp(f, click + 4, click + 8));
+  const x = lerp(590, 483, move), y = lerp(320, 164, move);
   return (
     <svg width="16" height="22" viewBox="0 0 16 22" style={{ position: "absolute", left: x - 1, top: y - 1,
-      opacity: ramp(f, T.card + 8, T.card + 14) * (1 - ramp(f, T.copied + 6, T.copied + 14)),
+      opacity: ramp(f, cardAt + 4, cardAt + 10) * (1 - ramp(f, copied + 6, copied + 14)),
       transform: `scale(${1 - 0.12 * press})`, transformOrigin: "1px 1px", filter: "drop-shadow(0 1px 2px rgba(0,0,0,.5))" }}>
       <path d="M1 1v17l4.6-4.2 3 6.8 3-1.3-3-6.6H15z" fill="#000" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" />
     </svg>
@@ -445,16 +482,15 @@ const Pointer: React.FC<{ f: number }> = ({ f }) => {
 };
 
 const appName = (f: number) => {
-  if (f >= T.appDict[0][0] - 6 && f < T.appDict[1][0] - 6) return "Mail";
-  if (f >= T.appDict[1][0] - 6 && f < T.appDict[2][0] - 6) return "Chat";
-  if (f >= T.appDict[2][0] - 6 && f < T.appsClose) return "Code";
+  if (f >= MAIL.a - 6 && f < CHAT.a - 6) return "Mail";
+  if (f >= CHAT.a - 6 && f < appsClose) return "Chat";
   return "Docs";
 };
 
 const MacScene: React.FC = () => {
   const f = useF();
   const rise = sp(f, T.macIn, S.soft);
-  const out = easeOut(ramp(f, T.macOut, T.macOut + 22));
+  const out = easeOut(ramp(f, macOut, macOut + 22));
   return (
     <AbsoluteFill style={{ opacity: 1 - out, filter: `blur(${out * 14}px)`, transform: `scale(${1 - 0.06 * out})` }}>
       <Header f={f} />
@@ -477,7 +513,7 @@ const MacScene: React.FC = () => {
 
 // ============================================================ 3 · the words
 
-const WORDS = ["Free", "Private", "Offline", "Open source"];
+const WORDS = ["Free", "Private", "Open source"];
 
 const Words: React.FC = () => {
   const f = useF();
@@ -503,7 +539,7 @@ const Words: React.FC = () => {
 };
 
 const TopIsland: React.FC<{ f: number }> = ({ f }) => {
-  const openAt = T.topOpen, doneAt = T.topDone;
+  const openAt = T.topOpen, doneAt = T.outro + 60;
   const l = layoutAt(f, L.notch, [
     { at: openAt, to: L.compact, cfg: S.open },
     { at: doneAt, to: L.done, cfg: S.morph },
@@ -560,30 +596,46 @@ const Outro: React.FC = () => {
   );
 };
 
-// ============================================================ sound (voice and music come in the video pass)
+// ============================================================ sound
 
-const CUES: [string, number, number][] = [
-  ["thud.wav", 4, 0.5], ["thud.wav", 26, 0.4],
+/** 0…1: someone is talking at frame f (the music dips under the voice). */
+const talking = (f: number) =>
+  Math.max(
+    ...SPOKEN.map((b) => ramp(f, b.v - 8, b.v) * (1 - ramp(f, b.v + len(b.clip), b.v + len(b.clip) + 12))),
+    ramp(f, HF.v - 8, HF.v) * (1 - ramp(f, HF.end - 10, HF.end + 4)),
+  );
+
+const UI: [string, number, number][] = [
+  ["thud.wav", 3, 0.5], ["thud.wav", 15, 0.4],
   ["whoosh.wav", T.macIn, 0.35],
-  ["click.wav", T.open - 4, 0.6], ["open.wav", T.open, 0.6],
-  ["click.wav", T.release, 0.45], ["done.wav", T.done, 0.55], ["paste.wav", T.paste, 0.35],
-  ...T.appDict.flatMap(([a, d]): [string, number, number][] => [["open.wav", a, 0.4], ["done.wav", d, 0.4]]),
-  ["open.wav", T.hf, 0.5], ["lock.wav", T.lock, 0.5],
-  ["morph.wav", T.smart, 0.4], ["done.wav", T.smartDone, 0.45],
-  ["morph.wav", T.lists, 0.4], ["done.wav", T.listsDone, 0.45],
-  ["open.wav", T.card, 0.5], ["click.wav", T.click, 0.6], ["pop.wav", T.copied, 0.5],
-  ["morph.wav", T.quiet, 0.35], ["error.wav", T.nothing, 0.45],
-  ["whoosh.wav", T.macOut - 6, 0.3],
+  ...SPOKEN.flatMap((b, i): [string, number, number][] => [
+    ...(i === 0 ? [["click.wav", b.a - 4, 0.55] as [string, number, number]] : []),
+    ["open.wav", b.a, i === 0 ? 0.55 : 0.35],
+    ...(b === CARD ? [] : [["done.wav", b.done, 0.45] as [string, number, number]]),
+  ]),
+  ["paste.wav", MAIN.done + 3, 0.35],
+  ["open.wav", HF.a, 0.4], ["lock.wav", HF.lock, 0.5],
+  ["morph.wav", cardAt, 0.4], ["click.wav", click, 0.6], ["pop.wav", copied, 0.5],
+  ["morph.wav", quiet, 0.3], ["ticks.wav", quiet + 2, 0.5], ["error.wav", nothing, 0.45],
+  ["whoosh.wav", macOut - 6, 0.3],
   ...T.words.map((w): [string, number, number] => ["thud.wav", w, 0.6]),
   ["chime.wav", T.outro + 10, 0.55],
 ];
 
 const Sound: React.FC = () => (
   <>
-    {CUES.map(([file, at, volume], i) => (
+    <Audio src={staticFile("sfx/music.wav")} volume={(f) => 0.5 * (1 - 0.6 * talking(f))} />
+    {SPOKEN.map((b) => (
+      <Sequence key={b.clip} from={b.v} layout="none"><Audio src={staticFile(`voice/${b.clip}.wav`)} volume={1} /></Sequence>
+    ))}
+    <Sequence from={HF.v} durationInFrames={HF.end - HF.v + 4} layout="none">
+      <Audio src={staticFile("voice/handsfree.wav")} volume={(f) => 1 - ramp(f, HF.end - HF.v - 14, HF.end - HF.v + 2)} />
+    </Sequence>
+    {UI.map(([file, at, volume], i) => (
       <Sequence key={i} from={at} layout="none">
         <Audio src={staticFile(`sfx/${file}`)} volume={volume} />
       </Sequence>
     ))}
   </>
 );
+void voice;
