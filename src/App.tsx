@@ -168,9 +168,9 @@ export default function App() {
     showToast({ text: "History cleared" });
   };
 
-  const setLanguage = (language: string) => {
-    setStatus((s) => s && { ...s, language });
-    call("set_language", { language });
+  const setLanguages = (languages: string[]) => {
+    setStatus((s) => s && { ...s, languages });
+    call("set_languages", { languages });
   };
 
   const setShortcuts = (shortcuts: Shortcuts) => {
@@ -232,7 +232,7 @@ export default function App() {
                   formatDownload={formatDownload}
                   onFormatDownload={startFormatDownload}
                   onFormatting={setFormatting}
-                  onLanguage={setLanguage}
+                  onLanguages={setLanguages}
                   onShortcuts={setShortcuts}
                   onClear={clearHistory}
                 />

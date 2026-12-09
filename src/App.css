@@ -1529,6 +1529,77 @@ kbd {
   pointer-events: none;
 }
 
+/* Languages you speak: chips, then a + that opens a menu of the rest. */
+.langs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 300px;
+}
+
+.lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 13px;
+  color: var(--ink);
+  animation: page-in 0.2s var(--ease) both;
+}
+
+.lang.any {
+  padding-right: 11px;
+  color: var(--ink-3);
+}
+
+.lang button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.lang button:hover {
+  background: var(--raise-2);
+  color: var(--ink);
+}
+
+.lang-add {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px dashed var(--line-strong);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.lang-add:hover,
+.lang-add:focus-within {
+  border-color: rgba(100, 210, 255, 0.5);
+  color: var(--accent);
+}
+
+.lang-add select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .keys {
   display: flex;
   gap: 4px;

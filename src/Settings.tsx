@@ -19,11 +19,13 @@ import {
   HandsFreeIcon,
   CheckIcon,
   ChevronDownIcon,
+  CloseIcon,
   ChipIcon,
   GlobeIcon,
   HistoryIcon,
   KeyboardIcon,
   MicIcon,
+  PlusIcon,
   WandIcon,
 } from "./icons";
 
@@ -35,13 +37,13 @@ type Props = {
   formatDownload: number | null;
   onFormatDownload: () => void;
   onFormatting: (on: boolean) => void;
-  onLanguage: (code: string) => void;
+  onLanguages: (codes: string[]) => void;
   onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
 };
 
 export function Settings(props: Props) {
-  const { status, count, download, onDownload, onLanguage, onShortcuts, onClear } = props;
+  const { status, count, download, onDownload, onLanguages, onShortcuts, onClear } = props;
   const [confirming, setConfirming] = useState(false);
   const mic = status.microphone;
   const key = keyLabel(status);
@@ -53,17 +55,12 @@ export function Settings(props: Props) {
       </header>
 
       <Group title="Dictation">
-        <Row Icon={GlobeIcon} title="Language" body="The language you speak. Choosing it is faster and more accurate than detecting it.">
-          <label className="select">
-            <select value={status.language} onChange={(e) => onLanguage(e.target.value)} aria-label="Language">
-              {LANGUAGES.map(([code, name]) => (
-                <option key={code} value={code}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <ChevronDownIcon size={14} />
-          </label>
+        <Row
+          Icon={GlobeIcon}
+          title="Languages"
+          body="Utter works out which one you're speaking. Add the ones you use so it never mixes them up."
+        >
+          <LanguagePicker value={status.languages} onChange={onLanguages} />
         </Row>
         {status.format_available && (
           <FormattingRow status={status} download={props.formatDownload} onDownload={props.onFormatDownload} onChange={props.onFormatting} />
@@ -424,6 +421,38 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="group-title">{title}</h2>
       <div className="card rows">{children}</div>
     </section>
+  );
+}
+
+/** The languages you speak, as removable chips, and a menu to add one. */
+function LanguagePicker({ value, onChange }: { value: string[]; onChange: (codes: string[]) => void }) {
+  const name = (code: string) => LANGUAGES.find(([c]) => c === code)?.[1] ?? code;
+  const rest = LANGUAGES.filter(([code]) => !value.includes(code));
+  return (
+    <div className="langs">
+      {value.length === 0 && <span className="lang any">Any language</span>}
+      {value.map((code) => (
+        <span className="lang" key={code}>
+          {name(code)}
+          <button aria-label={`Remove ${name(code)}`} title="Remove" onClick={() => onChange(value.filter((c) => c !== code))}>
+            <CloseIcon size={11} />
+          </button>
+        </span>
+      ))}
+      <label className="lang-add" title="Add a language">
+        <PlusIcon size={13} />
+        <select value="" onChange={(e) => e.target.value && onChange([...value, e.target.value])} aria-label="Add a language">
+          <option value="" disabled>
+            Add a language
+          </option>
+          {rest.map(([code, label]) => (
+            <option key={code} value={code}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
   );
 }
 

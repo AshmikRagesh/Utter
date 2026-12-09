@@ -16,7 +16,8 @@ export type Status = {
   model_loading: boolean;
   model_name: string;
   history: Entry[];
-  language: string;
+  /** Whisper codes of the languages you speak; empty: any, detected each time. */
+  languages: string[];
   vocabulary: string;
   accessibility: boolean;
   microphone: "not_asked" | "denied" | "allowed";
@@ -111,27 +112,40 @@ export const FORMAT_MODEL_GB = 2.5;
 /** Typing speed used for "time saved": a typical adult types about 40 words a minute. */
 export const TYPING_WPM = 40;
 
+/** Languages Whisper writes down well, by its codes. */
 export const LANGUAGES: [string, string][] = [
   ["en", "English"],
-  ["auto", "Detect automatically"],
   ["ar", "Arabic"],
   ["bn", "Bengali"],
   ["zh", "Chinese"],
   ["nl", "Dutch"],
   ["fr", "French"],
   ["de", "German"],
+  ["gu", "Gujarati"],
   ["hi", "Hindi"],
   ["id", "Indonesian"],
   ["it", "Italian"],
   ["ja", "Japanese"],
+  ["kn", "Kannada"],
   ["ko", "Korean"],
   ["ml", "Malayalam"],
+  ["mr", "Marathi"],
+  ["ne", "Nepali"],
+  ["fa", "Persian"],
+  ["pl", "Polish"],
   ["pt", "Portuguese"],
+  ["pa", "Punjabi"],
   ["ru", "Russian"],
+  ["si", "Sinhala"],
   ["es", "Spanish"],
+  ["sv", "Swedish"],
   ["ta", "Tamil"],
+  ["te", "Telugu"],
+  ["th", "Thai"],
   ["tr", "Turkish"],
+  ["uk", "Ukrainian"],
   ["ur", "Urdu"],
+  ["vi", "Vietnamese"],
 ];
 
 export function wordCount(text: string): number {

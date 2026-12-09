@@ -363,7 +363,7 @@ final class Controller: ObservableObject {
             clear(.handsFreeOn, after: 2.2)
         } else if !usedHandsFree, hintsShown < 3 {
             hintWork = after(1.2) { [weak self] in
-                guard let self, self.phase == .listening, !self.locked, self.note == nil else { return }
+                guard let self, self.phase == .listening, !self.locked, self.note == nil, self.liveText.isEmpty else { return }
                 self.hintsShown += 1
                 withAnimation(Motion.morph) { self.note = .handsFreeHint }
                 self.clear(.handsFreeHint, after: 3.5)
@@ -444,9 +444,10 @@ final class Controller: ObservableObject {
         guard phase == .listening else { return }
         if meter.level < 0.1 {
             if quietSince == nil { quietSince = Date() }
-            // Only after a real silence: people pause to think.
+            // Only after a real silence: people pause to think. Once your
+            // words are showing, the mic clearly works: a pause keeps them.
             if let since = quietSince, Date().timeIntervalSince(since) > Island.cantHearAfter,
-               note == nil || note == .handsFreeHint {
+               liveText.isEmpty, note == nil || note == .handsFreeHint {
                 withAnimation(Motion.morph) { note = .cantHear }
             }
         } else {
@@ -461,7 +462,7 @@ final class Controller: ObservableObject {
         withAnimation(Motion.morph) {
             liveText = text
             // Your words take the place of passing hints.
-            if note == .handsFreeHint || note == .handsFreeOn { note = nil }
+            if note == .handsFreeHint || note == .handsFreeOn || note == .cantHear { note = nil }
         }
         // The line can be scrolled and clicked.
         if first { panel?.setInteractive(true) }

@@ -28,7 +28,8 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let model = args.next().expect("model path");
     let (wavs, rest): (Vec<String>, Vec<String>) = args.partition(|a| a.ends_with(".wav"));
-    let language = rest.into_iter().next().unwrap_or_else(|| "auto".into());
+    // Comma-separated codes, like "en,ml"; none for any language.
+    let languages: Vec<String> = rest.into_iter().next().unwrap_or_default().split(',').filter(|c| !c.is_empty() && *c != "auto").map(String::from).collect();
     let format_model = std::env::var_os("UTTER_FORMAT_MODEL").map(std::path::PathBuf::from);
     let formatter = &utter_lib::formatter::FORMATTER;
 
@@ -37,7 +38,7 @@ fn main() {
     engine.load(Path::new(&model)).expect("load model");
     println!("load:    {} ms", t.elapsed().as_millis());
     if let Some(m) = &format_model {
-        formatter.prepare(m.clone());
+        formatter.prepare(m.clone(), String::new());
     }
     let vad = utter_lib::vad::Vad::default();
     if let Some(path) = std::env::var_os("UTTER_VAD_MODEL") {
@@ -58,7 +59,7 @@ fn main() {
         }
         let pcm = utter_lib::audio::pad_for_whisper(pcm);
         let t = Instant::now();
-        let raw = engine.transcribe(&pcm, &language, "", "").expect("transcribe");
+        let raw = engine.transcribe(&pcm, &languages, "", "").expect("transcribe").text;
         println!("\n{wav}: {:.1}s audio, whisper {} ms", mono.len() as f32 / rate as f32, t.elapsed().as_millis());
         println!("raw:     {raw}");
         let clean = utter_lib::cleanup::clean(&raw);

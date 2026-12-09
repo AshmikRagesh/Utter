@@ -40,7 +40,7 @@ let status: Status = {
   model_loading: false,
   model_name: "Whisper large-v3-turbo",
   history: sampleHistory(),
-  language: "en",
+  languages: params.has("empty") ? [] : ["en", "ml"],
   vocabulary: "Utter, Figma, Priya, Tauri",
   accessibility: !params.has("setup"),
   microphone: params.has("setup") ? "not_asked" : "allowed",
@@ -70,8 +70,8 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
   switch (command) {
     case "get_status":
       return { ...status, history: [...status.history] };
-    case "set_language":
-      status = { ...status, language: String(args?.language) };
+    case "set_languages":
+      status = { ...status, languages: args?.languages as string[] };
       return;
     case "set_vocabulary":
       status = { ...status, vocabulary: String(args?.vocabulary) };

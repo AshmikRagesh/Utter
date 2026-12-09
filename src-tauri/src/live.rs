@@ -56,6 +56,13 @@ pub struct Progress {
     pub committed: usize,
     /// The committed text, formatted as it comes (when smart formatting is on).
     pub rolling: crate::formatter::Rolling,
+    /// The language you were last heard speaking. Once a piece is committed,
+    /// previews use it rather than detecting again, so they're quicker and
+    /// don't flip between languages; the last piece uses it too, so
+    /// stopping never waits on a language check.
+    pub language: Option<String>,
+    /// `language` came from a committed piece, not a preview.
+    pub language_settled: bool,
 }
 
 impl Progress {
@@ -74,7 +81,8 @@ impl Progress {
 /// Settings a dictation is transcribed with.
 #[derive(Clone)]
 pub struct Context {
-    pub language: String,
+    /// The languages the speaker uses (none: any).
+    pub languages: Vec<String>,
     pub vocabulary: String,
     /// The smart formatting model, if it's on.
     pub format_model: Option<std::path::PathBuf>,
@@ -152,8 +160,11 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
             }
             Step::Commit { from, to } => {
                 let piece = &pcm[(from * RATE) as usize..((to * RATE) as usize).min(pcm.len())];
-                match state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &context.language, &context.vocabulary, &progress.text) {
-                    Ok(text) => {
+                match state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &context.languages, &context.vocabulary, &progress.text) {
+                    Ok(heard) => {
+                        let text = heard.text;
+                        progress.language = Some(heard.language);
+                        progress.language_settled = true;
                         crate::log!("live: committed {:.1}s in {} ms", to - from, started.elapsed().as_millis());
                         progress.push(&text);
                         progress.committed += (to * tap.sample_rate as f32) as usize;
@@ -169,9 +180,14 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
                     continue;
                 }
                 let piece = &pcm[(from * RATE) as usize..];
-                if let Ok(text) = state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &context.language, &context.vocabulary, &progress.text) {
+                let languages = match &progress.language {
+                    Some(language) if progress.language_settled => vec![language.clone()],
+                    _ => context.languages.clone(),
+                };
+                if let Ok(heard) = state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &languages, &context.vocabulary, &progress.text) {
+                    progress.language = Some(heard.language);
                     let mut preview = progress.clone();
-                    preview.push(&text);
+                    preview.push(&heard.text);
                     if preview.text != shown && !stop.load(Ordering::SeqCst) {
                         shown = preview.text;
                         show(&crate::cleanup::clean(&shown));

@@ -115,7 +115,12 @@ impl LegacyHotkey {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    language: String,
+    /// The languages you speak, as Whisper codes ("en", "ml", "hi"). Empty:
+    /// any language, detected each time.
+    languages: Option<Vec<String>>,
+    /// Before languages: one language, or "auto".
+    #[serde(skip_serializing)]
+    language: Option<String>,
     vocabulary: String,
     shortcuts: Option<Shortcuts>,
     /// Smart formatting (formatter.rs), used once its model is downloaded.
@@ -126,11 +131,23 @@ struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { language: "en".into(), vocabulary: String::new(), shortcuts: None, formatting: true, hotkey: None }
+        Self { languages: None, language: None, vocabulary: String::new(), shortcuts: None, formatting: true, hotkey: None }
     }
 }
 
 impl Settings {
+    fn languages(&self) -> Vec<String> {
+        if let Some(languages) = &self.languages {
+            return languages.clone();
+        }
+        // One language used to be the only choice, and English the default,
+        // so English or "auto" meant "not chosen": detect any language now.
+        match self.language.as_deref() {
+            None | Some("auto" | "en") => Vec::new(),
+            Some(code) => vec![code.to_string()],
+        }
+    }
+
     fn shortcuts(&self) -> Shortcuts {
         if let Some(s) = &self.shortcuts {
             return s.clone();
@@ -150,7 +167,7 @@ struct AppState {
     /// When Whisper last ran (a dictation or a warm-up).
     whisper_used: Mutex<Instant>,
     history: Mutex<Vec<Entry>>,
-    language: Mutex<String>,
+    languages: Mutex<Vec<String>>,
     vocabulary: Mutex<String>,
     shortcuts: Mutex<Shortcuts>,
     formatting: Mutex<bool>,
@@ -167,7 +184,7 @@ struct Status {
     model_loading: bool,
     model_name: String,
     history: Vec<Entry>,
-    language: String,
+    languages: Vec<String>,
     vocabulary: String,
     accessibility: bool,
     microphone: notch::MicAccess,
@@ -277,7 +294,7 @@ extern "C" fn on_start() {
     if cold {
         std::thread::spawn(|| {
             let started = Instant::now();
-            let _ = app().state::<AppState>().engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "", "");
+            let _ = app().state::<AppState>().engine.transcribe(&audio::pad_for_whisper(Vec::new()), &["en".to_string()], "", "");
             log!("warmed Whisper up in {} ms", started.elapsed().as_millis());
         });
     }
@@ -297,7 +314,7 @@ extern "C" fn on_start() {
                 }
                 _ => {
                     let context = live::Context {
-                        language: state.language.lock().unwrap().clone(),
+                        languages: state.languages.lock().unwrap().clone(),
                         vocabulary: state.vocabulary.lock().unwrap().clone(),
                         format_model: formatting_model(app()),
                     };
@@ -368,7 +385,7 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
     std::thread::spawn(move || {
         let started = Instant::now();
         let audio_seconds = captured.seconds();
-        let language = state.language.lock().unwrap().clone();
+        let mut languages = state.languages.lock().unwrap().clone();
         let vocabulary = state.vocabulary.lock().unwrap().clone();
         // Only the audio after the last committed piece is left.
         let rest = captured.samples.get(progress.committed..).unwrap_or_default();
@@ -384,13 +401,18 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             }
         }
         let rest_seconds = pcm.len() as f32 / 16e3;
+        // The language you were heard speaking while you talked: checking it
+        // again here would add a second to every dictation.
+        if let Some(language) = &progress.language {
+            languages = vec![language.clone()];
+        }
         let mut raw = progress.text.clone();
         let mut last = String::new();
         if speech {
             *state.whisper_used.lock().unwrap() = Instant::now();
-            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &language, &vocabulary, &progress.text) {
-                Ok(text) => {
-                    last = text.trim().to_string();
+            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text) {
+                Ok(heard) => {
+                    last = heard.text;
                     if !raw.is_empty() && !last.is_empty() {
                         raw.push(' ');
                     }
@@ -483,7 +505,7 @@ fn load_model_in_background(app: &AppHandle) {
                 // The first run on the GPU compiles its shaders (~1 s). Do it
                 // now on silence, so the first real dictation is fast.
                 let warm = Instant::now();
-                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), "en", "", "");
+                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &["en".to_string()], "", "");
                 log!("warmed up in {} ms", warm.elapsed().as_millis());
                 let _ = app.emit("model-ready", true);
             }
@@ -507,7 +529,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         model_loading: *state.model_loading.lock().unwrap(),
         model_name: state.model_name.lock().unwrap().clone(),
         history: state.history.lock().unwrap().clone(),
-        language: state.language.lock().unwrap().clone(),
+        languages: state.languages.lock().unwrap().clone(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
@@ -543,8 +565,8 @@ async fn download_model(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_language(app: AppHandle, state: State<AppState>, language: String) {
-    *state.language.lock().unwrap() = language;
+fn set_languages(app: AppHandle, state: State<AppState>, languages: Vec<String>) {
+    *state.languages.lock().unwrap() = languages;
     save_settings(&app, &state);
 }
 
@@ -587,7 +609,8 @@ fn tray_tooltip(shortcuts: &Shortcuts) -> String {
 
 fn save_settings(app: &AppHandle, state: &AppState) {
     let settings = Settings {
-        language: state.language.lock().unwrap().clone(),
+        languages: Some(state.languages.lock().unwrap().clone()),
+        language: None,
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         shortcuts: Some(state.shortcuts.lock().unwrap().clone()),
         formatting: *state.formatting.lock().unwrap(),
@@ -705,7 +728,7 @@ pub fn run() {
             vad: vad::Vad::default(),
             whisper_used: Mutex::new(Instant::now()),
             history: Mutex::new(Vec::new()),
-            language: Mutex::new("en".into()),
+            languages: Mutex::new(Vec::new()),
             vocabulary: Mutex::new(String::new()),
             shortcuts: Mutex::new(Shortcuts::default()),
             formatting: Mutex::new(true),
@@ -724,7 +747,7 @@ pub fn run() {
                 }
                 if let Some(settings) = store::load::<Settings>(app.handle(), store::SETTINGS) {
                     *state.shortcuts.lock().unwrap() = settings.shortcuts();
-                    *state.language.lock().unwrap() = settings.language;
+                    *state.languages.lock().unwrap() = settings.languages();
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
                     *state.formatting.lock().unwrap() = settings.formatting;
                 }
@@ -753,7 +776,7 @@ pub fn run() {
             download_model,
             download_format_model,
             set_formatting,
-            set_language,
+            set_languages,
             set_vocabulary,
             set_shortcuts,
             record_shortcut,
