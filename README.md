@@ -184,9 +184,9 @@ UTTER_FORMAT_MODEL="$M/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" \
 
 ### App icon
 
-`design/icon.swift` draws Utter's mark (a microphone on a stand with a sound arc on each side, built
-from solid geometric shapes in three tones of one blue) on a white tile with a blue gradient rim, a
-soft inner bevel and a drop shadow. It's drawn in Core Graphics and writes all three uses of it from
+`design/icon.swift` draws Utter's mark (an opening quote: two solid drops, one white and one pale
+blue, for words about to be said) on a cobalt tile with a gradient rim, a soft inner bevel and a
+drop shadow. It's drawn in Core Graphics and writes all three uses of it from
 one drawing: the app icon, the window logo (`src/assets/logo.png`) and the menu bar mark
 (`src-tauri/icons/tray.png`, a template image).
 The icon follows Apple's macOS template: 1024 px canvas, 824 px square with smoothed corners, 100 px
@@ -196,7 +196,7 @@ Other colors are in `design/alternates/`. To change it:
 
 ```bash
 swiftc design/icon.swift -o /tmp/utter-icon && mkdir -p /tmp/utter-out   # if swiftc rejects the SDK, add -sdk with an older one from /Library/Developer/CommandLineTools/SDKs
-/tmp/utter-icon /tmp/utter-out white icon.png     # palettes: white, cobalt, night; add "plain" for no rim
+/tmp/utter-icon /tmp/utter-out quote cobalt icon.png     # marks: quote, cursor, fold, tick; palettes: cobalt, white, night; add "plain" for no rim
 cp /tmp/utter-out/icon.png design/icon-1024.png && cp /tmp/utter-out/logo.png src/assets/logo.png
 cp /tmp/utter-out/tray.png src-tauri/icons/tray.png
 npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/icons/ios src-tauri/icons/64x64.png
