@@ -95,8 +95,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// `show` gets the text so far (committed and preview) whenever it changes.
-    pub fn start(tap: Tap, context: Context, show: impl Fn(&str) + Send + 'static) -> Self {
+    /// `show` gets the text so far whenever it changes: what's written down
+    /// for good, and the preview after it (which may still change).
+    pub fn start(tap: Tap, context: Context, show: impl Fn(&str, &str) + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let handle = std::thread::spawn(move || run(tap, context, flag, show));
@@ -111,7 +112,7 @@ impl Session {
     }
 }
 
-fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -> Progress {
+fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &str)) -> Progress {
     let state = crate::state();
     let mut progress = Progress::default();
     let rolling = Arc::new(Mutex::new(crate::formatter::Rolling::default()));
@@ -169,7 +170,7 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
                         progress.push(&text);
                         progress.committed += (to * tap.sample_rate as f32) as usize;
                         shown = progress.text.clone();
-                        show(&crate::cleanup::clean(&shown));
+                        show(&crate::cleanup::clean(&shown), "");
                         rolling.lock().unwrap().push(&crate::cleanup::clean(&text));
                     }
                     Err(e) => crate::log!("live: {e:#}"),
@@ -190,7 +191,8 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
                     preview.push(&heard.text);
                     if preview.text != shown && !stop.load(Ordering::SeqCst) {
                         shown = preview.text;
-                        show(&crate::cleanup::clean(&shown));
+                        let (sure, unsure) = split_preview(&progress.text, &shown);
+                        show(&sure, &unsure);
                     }
                 }
                 last_preview = Instant::now();
@@ -203,6 +205,18 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
     }
     progress.rolling = rolling.lock().unwrap().clone();
     progress
+}
+
+/// The cleaned-up text so far, split into what's committed and the preview
+/// after it. Cleanup works on the whole, so if it changed the committed part
+/// (it rarely does), it's all shown as committed.
+fn split_preview(committed: &str, all: &str) -> (String, String) {
+    let (sure, all) = (crate::cleanup::clean(committed), crate::cleanup::clean(all));
+    match all.strip_prefix(sure.as_str()) {
+        Some(rest) if !sure.is_empty() => (sure, rest.trim().to_string()),
+        _ if sure.is_empty() => (String::new(), all),
+        _ => (all, String::new()),
+    }
 }
 
 /// Formats what's been written down while you keep talking, a paragraph or
@@ -306,6 +320,13 @@ mod tests {
         // Fast talk: one long stretch of speech, no gaps at all.
         assert_eq!(plan(&[(0.5, 13.0)], 13.0), Step::Cut { from: 0.25 });
         assert_eq!(plan(&[(0.0, 5.0), (5.1, 12.4)], 12.4), Step::Cut { from: 0.0 });
+    }
+
+    #[test]
+    fn splits_what_is_sure_from_the_preview() {
+        assert_eq!(split_preview("", "hello there"), (String::new(), "Hello there".to_string()));
+        let (sure, unsure) = split_preview("I was thinking", "I was thinking we could go");
+        assert_eq!((sure.as_str(), unsure.as_str()), ("I was thinking", "we could go"));
     }
 
     #[test]

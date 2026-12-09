@@ -85,21 +85,27 @@ enum Island {
     static let maxBodyLines: CGFloat = 6
     static let liveWidth: CGFloat = 440       // the widest the island grows for your words
     static let livePadding: CGFloat = 20
-    static let liveRow: CGFloat = 20          // the line your words show on
+    static let liveLines: CGFloat = 2         // your words show as captions, at most this many lines
+    static let liveLineSpacing: CGFloat = 3
     static let cantHearAfter: TimeInterval = 6  // quiet this long while listening: "Can't hear you"
-    static let liveTypeRate: Double = 20      // letters a second: a little faster than speech
-    static let liveCatchUp: Double = 2.5      // seconds to type out whatever has arrived
-    static let liveGap: CGFloat = 8           // between the voice wave and your words
-    static let liveOpacity: Double = 0.66     // soft gray, so the line doesn't shout
-    static let liveHoverOpacity: Double = 0.85
-    static let liveTracking: CGFloat = 0.1
+    static let liveWordRate: Double = 5       // words a second: a little faster than speech
+    static let liveCatchUp: Double = 1.0      // seconds to show whatever has arrived
+    static let liveGap: CGFloat = 6           // between the voice wave and your words
+    static let liveOpacity: Double = 0.92     // words written down for good
+    static let liveUnsureOpacity: Double = 0.5  // the preview, which may still change
+    static let liveTracking: CGFloat = 0
+    /// Most words drawn at once (you can scroll back this far).
+    static let liveKeepWords = 160
+    static var liveLineHeight: CGFloat {
+        Measure.text("Ag", font: liveFont, maxWidth: 1000).height + liveLineSpacing
+    }
 
     static let noteFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     static let hintFont = NSFont.systemFont(ofSize: 12, weight: .medium)
     static let actionFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     static let keycapFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
     static let bodyFont = NSFont.systemFont(ofSize: 15)
-    static let liveFont = NSFont.systemFont(ofSize: 14, weight: .regular)
+    static let liveFont = NSFont.systemFont(ofSize: 14, weight: .medium)
 }
 
 struct IslandLayout: Equatable {
@@ -158,6 +164,9 @@ final class Controller: ObservableObject {
     @Published private(set) var cardText = ""
     /// Your words so far while you talk (and while Utter finishes writing).
     @Published private(set) var liveText = ""
+    /// How many words of `liveText` are written down for good; the rest is
+    /// the preview, which may still change.
+    @Published private(set) var liveSure = 0
     /// How far the live line is scrolled back from its end, in points.
     @Published private(set) var liveScroll: CGFloat = 0
     /// Letters of `liveText` typed out so far (see `LiveTextView`).
@@ -244,7 +253,8 @@ final class Controller: ObservableObject {
             let top = band + (phase == .done ? Island.drop : Island.waveRow)
             guard let note else {
                 if showsLiveText {
-                    return IslandLayout(size: CGSize(width: liveWidth(compact: compact), height: top + Island.liveGap + Island.liveRow + 12),
+                    let width = liveWidth(compact: compact)
+                    return IslandLayout(size: CGSize(width: width, height: top + Island.liveGap + liveBoxHeight(width: width) + 12),
                                         radius: Island.noteRadius, shoulder: Island.shoulder)
                 }
                 return IslandLayout(size: CGSize(width: compact, height: top), radius: Island.compactRadius, shoulder: Island.shoulder)
@@ -290,6 +300,19 @@ final class Controller: ObservableObject {
     func liveWidth(compact: CGFloat) -> CGFloat {
         let text = Measure.text(liveText, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
         return min(max(compact, text + 2 * Island.livePadding), max(compact, Island.liveWidth))
+    }
+
+    /// One line while your words fit on one, then two: older lines slide up.
+    func liveBoxHeight(width: CGFloat) -> CGFloat {
+        let lines = liveTextHeight(width: width) > Island.liveLineHeight * 1.5 ? Island.liveLines : 1
+        return lines * Island.liveLineHeight
+    }
+
+    /// How tall all of your words are, wrapped to the island.
+    func liveTextHeight(width: CGFloat) -> CGFloat {
+        let words = liveText.split(separator: " ").suffix(Island.liveKeepWords).joined(separator: " ")
+        return Measure.text(words, font: Island.liveFont, maxWidth: width - 2 * Island.livePadding,
+                            lineSpacing: Island.liveLineSpacing).height + Island.liveLineSpacing
     }
 
     var cardBodyHeight: CGFloat {
@@ -348,7 +371,7 @@ final class Controller: ObservableObject {
         panel?.setInteractive(false)
         panel?.place()
         visible = true
-        liveText = ""; liveScroll = 0; liveTyped = 0; hoveringLive = false; openAfterResult = false
+        liveText = ""; liveSure = 0; liveScroll = 0; liveTyped = 0; hoveringLive = false; openAfterResult = false
         withAnimation(phase == .idle ? Motion.open : Motion.morph) {
             note = handsFree ? .handsFreeOn : nil
             locked = handsFree
@@ -458,11 +481,17 @@ final class Controller: ObservableObject {
         }
     }
 
+    /// `text` is the words written down for good, a unit separator (U+1F),
+    /// then the preview that may still change.
     func receiveLive(_ text: String) {
         guard phase == .listening || phase == .writing else { return }
+        let parts = text.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let sure = parts.first ?? "", unsure = parts.count > 1 ? parts[1] : ""
+        let text = [sure, unsure].filter { !$0.isEmpty }.joined(separator: " ")
         let first = liveText.isEmpty && !text.isEmpty
         withAnimation(Motion.morph) {
             liveText = text
+            liveSure = sure.split(separator: " ").count
             // Your words take the place of passing hints.
             if note == .handsFreeHint || note == .handsFreeOn || note == .cantHear { note = nil }
         }
@@ -590,7 +619,7 @@ final class Controller: ObservableObject {
             phase = .idle
             note = nil
             locked = false
-            liveText = ""; liveScroll = 0; liveTyped = 0; hoveringLive = false
+            liveText = ""; liveSure = 0; liveScroll = 0; liveTyped = 0; hoveringLive = false
         }
         hideWork = after(0.6) { [weak self] in
             guard let self, self.phase == .idle else { return }
@@ -604,11 +633,11 @@ final class Controller: ObservableObject {
         if live != hoveringLive { withAnimation(.easeOut(duration: 0.15)) { hoveringLive = live } }
     }
 
-    /// Sideways scrolling over the live line reads back through it.
+    /// Scrolling over your words reads back through the earlier lines.
     func scrollLive(_ delta: CGFloat) {
         guard showsLiveText else { return }
-        let available = layout.size.width - 2 * Island.livePadding
-        let overflow = max(0, Measure.text(liveText, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width - available)
+        let width = layout.size.width
+        let overflow = max(0, liveTextHeight(width: width) - liveBoxHeight(width: width))
         liveScroll = min(overflow, max(0, liveScroll + delta))
     }
 
@@ -722,9 +751,11 @@ extension Controller {
             var shown = 0
             Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
                 guard self.phase == .listening else { timer.invalidate(); return }
-                shown += Int.random(in: 1...3)
+                shown += Int.random(in: 2...4)
                 if shown > words.count + 3 { shown = 0 }
-                self.receiveLive(words.prefix(min(shown, words.count)).joined(separator: " "))
+                // The last few words are the preview, still unsure.
+                let said = words.prefix(min(shown, words.count))
+                self.receiveLive(said.dropLast(3).joined(separator: " ") + "\u{1F}" + said.suffix(3).joined(separator: " "))
             }
         }
         closeWork = after(20) { [weak self] in

@@ -94,11 +94,21 @@ impl Packs {
     }
 
     /// `audio` is 16 kHz mono.
-    pub fn transcribe(&self, code: &str, audio: &[f32]) -> Result<String> {
+    pub fn recognize(&self, code: &str, audio: &[f32]) -> Result<Recognized> {
         let model = self.model(code)?;
         let mut model = model.lock().unwrap();
-        model.transcribe(audio)
+        model.recognize(audio)
     }
+}
+
+/// What a pack heard, and how sure it is.
+pub struct Recognized {
+    pub text: String,
+    /// The mean log-probability of the letters it wrote (0 is certain).
+    /// A pack hearing its own language scores near 0 (median -0.05 on
+    /// FLEURS); another language, or English, scores far lower (-0.2 to
+    /// -0.6). So when you speak several, the surest pack is the language.
+    pub confidence: f32,
 }
 
 static ENVIRONMENT: Lazy<ort::Result<ort::environment::Environment>> =
@@ -124,7 +134,7 @@ impl Model {
         Ok(Self { session, vocab })
     }
 
-    fn transcribe(&mut self, audio: &[f32]) -> Result<String> {
+    fn recognize(&mut self, audio: &[f32]) -> Result<Recognized> {
         let (mel, frames) = features(audio);
         let input = Tensor::from_array(([1usize, MELS, frames], mel)).map_err(|e| anyhow!("{e}"))?;
         let length = Tensor::from_array(([1usize], vec![frames as i64])).map_err(|e| anyhow!("{e}"))?;
@@ -134,22 +144,31 @@ impl Model {
             .map_err(|e| anyhow!("Transcription failed: {e}"))?;
         let (shape, logits) = outputs[0].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
         let classes = *shape.last().ok_or_else(|| anyhow!("Unexpected model output"))? as usize;
-        Ok(ctc_decode(logits, classes, &self.vocab))
+        let (text, confidence) = ctc_decode(logits, classes, &self.vocab);
+        Ok(Recognized { text, confidence })
     }
 }
 
 /// Greedy CTC: the likeliest token per frame, repeats merged, blanks (the
 /// last class) dropped. Tokens are SentencePiece pieces: "▁" starts a word.
-fn ctc_decode(logits: &[f32], classes: usize, vocab: &[String]) -> String {
+/// Also returns the mean log-probability of the frames that wrote a token.
+fn ctc_decode(logits: &[f32], classes: usize, vocab: &[String]) -> (String, f32) {
     let blank = vocab.len();
     let mut text = String::new();
     let mut previous = usize::MAX;
+    let (mut sure, mut written) = (0.0f32, 0usize);
     for frame in logits.chunks_exact(classes) {
-        let best = frame
+        let (best, top) = frame
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))
-            .map_or(blank, |(i, _)| i);
+            .map_or((blank, 0.0), |(i, v)| (i, *v));
+        if best != blank {
+            // log softmax of the winner: top - log(sum(exp(x)))
+            let sum: f32 = frame.iter().map(|x| (x - top).exp()).sum();
+            sure -= sum.ln();
+            written += 1;
+        }
         if best != previous && best != blank {
             if let Some(piece) = vocab.get(best) {
                 text.push_str(piece);
@@ -157,7 +176,8 @@ fn ctc_decode(logits: &[f32], classes: usize, vocab: &[String]) -> String {
         }
         previous = best;
     }
-    text.replace('\u{2581}', " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    let text = text.replace('\u{2581}', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    (text, if written == 0 { -9.0 } else { sure / written as f32 })
 }
 
 // MARK: - features
@@ -281,6 +301,8 @@ mod tests {
         // classes: 0 1 2, blank = 3
         let frame = |best: usize| (0..4).map(|i| if i == best { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
         let logits: Vec<f32> = [0, 0, 3, 1, 1, 3, 2].iter().flat_map(|&b| frame(b)).collect();
-        assert_eq!(ctc_decode(&logits, 4, &vocab), "nam a");
+        let (text, confidence) = ctc_decode(&logits, 4, &vocab);
+        assert_eq!(text, "nam a");
+        assert!(confidence < 0.0 && confidence > -1.0, "{confidence}");
     }
 }

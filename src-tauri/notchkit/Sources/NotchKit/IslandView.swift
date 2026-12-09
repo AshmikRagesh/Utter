@@ -39,7 +39,9 @@ struct IslandView: View {
             if phase == .card {
                 CardView(controller: controller).transition(.bloom)
             } else if controller.note == nil && controller.showsLiveText {
-                LiveTextView(text: controller.liveText, width: controller.layout.size.width,
+                LiveTextView(text: controller.liveText, sure: controller.liveSure,
+                             width: controller.layout.size.width,
+                             box: controller.liveBoxHeight(width: controller.layout.size.width),
                              scroll: controller.liveScroll, hovering: controller.hoveringLive,
                              typed: $controller.liveTyped, open: controller.openFromLive)
                     .padding(.top, Island.liveGap)
@@ -82,101 +84,116 @@ struct IslandView: View {
     }
 }
 
-/// Your words as you say them, on one line, typed out letter by letter the
-/// way a chat reply streams in. The line starts in the middle; as it grows
-/// it glides left, so the newest letters are always in view on the right
-/// and the oldest slip away under a soft fade.
+/// Your words as you say them, as captions: they wrap at whole words onto
+/// at most two lines, the newest at the bottom, and older lines slide up and
+/// fade out under the top edge. Words arrive in bursts (a preview every
+/// second, a few words at a time), so each word fades in on its own at an
+/// easy pace, never a letter at a time. Words written down for good are
+/// bright; the preview after them, which may still change, is dimmer.
 ///
-/// Text arrives from dictation in bursts (a few words every half second), so
-/// the typing runs at an easy, steady pace and only speeds up when it falls
-/// well behind: whatever has arrived is typed within `Island.liveCatchUp`.
-///
-/// Scroll sideways (trackpad or wheel) to read back; click to stop and open
-/// the dictation in Utter.
+/// Scroll to read back; click to stop and open the dictation in Utter.
 struct LiveTextView: View {
     let text: String
+    /// How many words of `text` are written down for good.
+    let sure: Int
     let width: CGFloat
-    /// How far you've scrolled back from the end, in points.
+    /// The height your words show in (one or two lines).
+    let box: CGFloat
+    /// How far you've scrolled back up from the newest line, in points.
     let scroll: CGFloat
     let hovering: Bool
-    /// How many letters have been typed out, kept by the controller so the
-    /// line never starts over if the view is rebuilt (a note came and went).
+    /// How many words have been shown so far, kept by the controller so the
+    /// captions never start over if the view is rebuilt (a note came and went).
     @Binding var typed: Double
     let open: () -> Void
-    /// The typing is a function of time: `from` letters were showing at
-    /// `since`, and it types at `rate` letters a second from there.
+    /// Showing words is a function of time: `from` words were showing at
+    /// `since`, and more appear at `rate` words a second from there.
     @State private var typing = Typing()
 
     struct Typing {
         var from: Double = 0
         var since = Date()
-        var rate: Double = Island.liveTypeRate
+        var rate: Double = Island.liveWordRate
         func shown(at now: Date, of total: Int) -> Double {
             min(Double(total), from + rate * max(0, now.timeIntervalSince(since)))
         }
     }
 
+    private var words: [Substring] { text.split(separator: " ") }
+
     var body: some View {
-        let letters = Array(text)
+        let words = self.words
         let available = width - 2 * Island.livePadding
-        TimelineView(.animation(paused: typing.shown(at: Date(), of: letters.count) >= Double(letters.count))) { context in
-            let shown = typing.shown(at: context.date, of: letters.count)
-            let whole = Int(shown)
-            let typed = String(letters.prefix(whole))
-            // Measure what's typed (and part of the letter being typed), so
-            // the line moves smoothly rather than a letter at a time.
-            let next = whole < letters.count ? String(letters[whole]) : ""
-            let partial = shown - Double(whole)
-            let lineWidth = Measure.text(typed, font: Island.liveFont, maxWidth: .greatestFiniteMagnitude).width
-                + CGFloat(partial) * Measure.text(next, font: Island.liveFont, maxWidth: 100).width
-            let overflow = max(0, lineWidth - available)
+        let skipped = max(0, words.count - Island.liveKeepWords)
+        TimelineView(.animation(paused: typing.shown(at: Date(), of: words.count) >= Double(words.count))) { context in
+            let shown = typing.shown(at: context.date, of: words.count)
+            let count = Int(shown.rounded(.up))
+            let arriving = shown - Double(Int(shown))   // how far in the newest word has faded
+            let overflow = max(0, measured(words[skipped..<max(skipped, count)], width: available) - box)
             let back = min(scroll, overflow)
-            let shift = overflow > 0 ? -overflow + back : (available - lineWidth) / 2
-            let color = Color.white.opacity(hovering ? Island.liveHoverOpacity : Island.liveOpacity)
-            (Text(typed) + Text(next).foregroundColor(color.opacity(partial)))
+            captions(words, from: skipped, count: count, arriving: arriving)
                 .font(Font(Island.liveFont))
-                .tracking(Island.liveTracking)
-                .foregroundColor(color)
-                .fixedSize()
-                .offset(x: shift)
-                .frame(width: available, alignment: .leading)
+                .lineSpacing(Island.liveLineSpacing)
+                .multilineTextAlignment(box > Island.liveLineHeight * 1.5 ? .leading : .center)
+                .frame(width: available, alignment: box > Island.liveLineHeight * 1.5 ? .leading : .center)
+                .fixedSize(horizontal: false, vertical: true)
+                .offset(y: back)
+                .frame(width: available, height: box, alignment: .bottom)
                 .mask(
                     LinearGradient(stops: [
                         .init(color: .black.opacity(overflow - back > 1 ? 0 : 1), location: 0),
-                        .init(color: .black, location: overflow - back > 1 ? 0.16 : 0),
-                        .init(color: .black, location: back > 1 ? 0.84 : 1),
+                        .init(color: .black, location: overflow - back > 1 ? 0.42 : 0),
+                        .init(color: .black, location: back > 1 ? 0.7 : 1),
                         .init(color: .black.opacity(back > 1 ? 0 : 1), location: 1),
-                    ], startPoint: .leading, endPoint: .trailing)
+                    ], startPoint: .top, endPoint: .bottom)
                 )
         }
         .clipped()
-        .transaction { $0.animation = nil }   // the typing moves it; nothing else should
-        .frame(height: Island.liveRow)
+        .transaction { $0.animation = nil }   // the words move it; nothing else should
+        .frame(height: box)
+        .animation(Motion.morph, value: box)
         .padding(.horizontal, Island.livePadding)
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .help("Click to stop and open in Utter")
-        .onAppear { start(from: min(typed, Double(text.count)), total: text.count) }
-        .onDisappear { typed = typing.shown(at: Date(), of: text.count) }
+        .onAppear { start(from: min(typed, Double(words.count)), total: words.count) }
+        .onDisappear { typed = typing.shown(at: Date(), of: words.count) }
         .onChange(of: text) { old, new in retype(from: old, to: new) }
     }
 
-    /// New text: what's typed stays typed. When you pause, the words so far
-    /// are transcribed again for good and often come back slightly changed (a
-    /// comma, a capital); those letters change in place rather than the line
-    /// rewinding to them and typing everything after again. Only letters
-    /// beyond what's shown are typed out.
-    private func retype(from old: String, to new: String) {
-        let shown = min(typing.shown(at: Date(), of: old.count), Double(new.count))
-        start(from: shown, total: new.count)
+    /// The first `count` words (from `first` on), sure ones bright and the
+    /// preview dim, the newest fading in.
+    private func captions(_ words: [Substring], from first: Int, count: Int, arriving: Double) -> Text {
+        var out = Text("")
+        let lift = hovering ? 1.08 : 1
+        for i in first..<min(count, words.count) {
+            var opacity = (i < sure ? Island.liveOpacity : Island.liveUnsureOpacity) * lift
+            if i == count - 1 && arriving > 0 { opacity *= arriving }
+            out = out + Text((i == first ? "" : " ") + words[i]).foregroundColor(.white.opacity(min(1, opacity)))
+        }
+        return out
     }
 
-    /// Type from `shown` letters, at a speed that finishes the rest in time.
+    private func measured(_ words: ArraySlice<Substring>, width: CGFloat) -> CGFloat {
+        Measure.text(words.joined(separator: " "), font: Island.liveFont, maxWidth: width,
+                     lineSpacing: Island.liveLineSpacing).height + Island.liveLineSpacing
+    }
+
+    /// New words: what's showing stays showing. When you pause, the words so
+    /// far are written down again for good and can come back slightly changed
+    /// (a comma, a capital); those change in place instead of the captions
+    /// starting over. Only words beyond what's shown fade in.
+    private func retype(from old: String, to new: String) {
+        let total = new.split(separator: " ").count
+        let shown = min(typing.shown(at: Date(), of: old.split(separator: " ").count), Double(total))
+        start(from: shown, total: total)
+    }
+
+    /// Show from `shown` words, at a pace that catches up in time.
     private func start(from shown: Double, total: Int) {
-        let now = Date()
         typed = shown
         let left = Double(total) - shown
-        typing = Typing(from: shown, since: now, rate: max(Island.liveTypeRate, left / Island.liveCatchUp))
+        typing = Typing(from: shown, since: Date(), rate: max(Island.liveWordRate, left / Island.liveCatchUp))
     }
 }
 

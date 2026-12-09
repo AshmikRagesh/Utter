@@ -57,18 +57,38 @@ impl Engine {
         let new_state = || ctx.create_state().map_err(|e| anyhow!("Couldn't start transcription: {e:?}"));
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
 
+        let packs: Vec<&String> = languages.iter().filter(|c| crate::indic::PACKS.installed(c)).collect();
         let (language, state) = match languages {
             [one] => (one.clone(), None),
             _ => {
                 let mut state = new_state()?;
-                (detect(&mut state, audio, languages, threads)?, Some(state))
+                let (heard, prob, probs) = whisper_guess(&mut state, audio, threads)?;
+                if !packs.is_empty() {
+                    // Packs decide between your Indian languages; Whisper only
+                    // claims what it's sure of (English, or another non-pack
+                    // language of yours).
+                    let whisper_only = languages.iter().any(|c| *c == heard) && !packs.contains(&&heard);
+                    if whisper_only && prob >= SURE {
+                        crate::log!("language: {heard} (Whisper, {:.0}% sure)", prob * 100.0);
+                        (heard, Some(state))
+                    } else {
+                        match choose_pack(audio, &packs, languages, &heard, prob)? {
+                            Some(heard) => return Ok(heard),
+                            None => ("en".to_string(), Some(state)),
+                        }
+                    }
+                } else {
+                    let chosen = pick(&heard, languages, |c| whisper_rs::get_lang_id(c).map_or(0.0, |id| probs[id as usize]));
+                    crate::log!("language: {chosen} (Whisper's guess {heard}, {:.0}%)", prob * 100.0);
+                    (chosen, Some(state))
+                }
             }
         };
         if crate::indic::PACKS.installed(&language) {
             drop(state);
             drop(guard);
-            let text = crate::indic::PACKS.transcribe(&language, audio)?;
-            return Ok(Heard { text, language });
+            let heard = crate::indic::PACKS.recognize(&language, audio)?;
+            return Ok(Heard { text: heard.text, language });
         }
         let mut state = match state {
             Some(state) => state,
@@ -124,24 +144,50 @@ impl Engine {
     }
 }
 
-/// The language of `audio`: the likeliest of `allowed` (any, if it's empty).
-///
-/// Whisper tells English apart reliably but mixes up Indian languages (it
-/// hears Kannada or Malayalam as Hindi). So when its best guess isn't one of
-/// yours, the speech is still clearly not English: take your likeliest
-/// language other than English.
-fn detect(state: &mut WhisperState, audio: &[f32], allowed: &[String], threads: usize) -> Result<String> {
+/// Whisper's guess at the language of `audio`, how sure it is, and its
+/// probability for every language.
+fn whisper_guess(state: &mut WhisperState, audio: &[f32], threads: usize) -> Result<(String, f32, Vec<f32>)> {
     state
         .pcm_to_mel(audio, threads)
         .map_err(|e| anyhow!("Couldn't read the audio: {e:?}"))?;
     let (best, probs) = state
         .lang_detect(0, threads)
         .map_err(|e| anyhow!("Couldn't tell the language: {e:?}"))?;
-    let code = |id: i32| whisper_rs::get_lang_str(id).unwrap_or("en").to_string();
-    let heard = code(best);
-    let chosen = pick(&heard, allowed, |c| whisper_rs::get_lang_id(c).map_or(0.0, |id| probs[id as usize]));
-    crate::log!("language: {chosen} (Whisper's guess {heard}, {:.0}%)", probs[best as usize] * 100.0);
-    Ok(chosen)
+    let heard = whisper_rs::get_lang_str(best).unwrap_or("en").to_string();
+    Ok((heard, probs[best as usize], probs))
+}
+
+/// Whisper is this sure of English (or another language without a pack)
+/// before it overrules your packs. It scores real English 97-100%.
+const SURE: f32 = 0.8;
+/// A pack this sure is hearing its own language (FLEURS: median -0.05,
+/// 90% above -0.09). English heard by a pack scores about -0.16.
+const PACK_SURE: f32 = -0.15;
+
+/// Runs every pack you have on `audio` and keeps the surest: Whisper mixes
+/// up Indian languages (it heard Malayalam as Tamil, Korean, Tagalog and
+/// Hindi), but each pack is only sure of its own. On 48 FLEURS clips in
+/// Malayalam, Hindi, Kannada and Tamil this picked the right one 47 times.
+/// If none is sure and Whisper leaned English, it's English after all: None.
+fn choose_pack(audio: &[f32], packs: &[&String], languages: &[String], heard: &str, prob: f32) -> Result<Option<Heard>> {
+    let mut best: Option<(String, crate::indic::Recognized)> = None;
+    let mut scores = Vec::new();
+    for code in packs {
+        let recognized = crate::indic::PACKS.recognize(code, audio)?;
+        scores.push(format!("{code} {:.2}", recognized.confidence));
+        if best.as_ref().is_none_or(|(_, b)| recognized.confidence > b.confidence) {
+            best = Some((code.to_string(), recognized));
+        }
+    }
+    let (code, recognized) = best.ok_or_else(|| anyhow!("No language pack"))?;
+    let english = heard == "en" && prob >= 0.5 && languages.iter().any(|c| c == "en") && recognized.confidence < PACK_SURE;
+    crate::log!(
+        "language: {} (packs: {}; Whisper's guess {heard}, {:.0}%)",
+        if english { "en" } else { &code },
+        scores.join(", "),
+        prob * 100.0
+    );
+    Ok((!english).then_some(Heard { text: recognized.text, language: code }))
 }
 
 /// Which of `allowed` to write in, given Whisper's best guess `heard` and

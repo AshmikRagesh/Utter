@@ -86,9 +86,10 @@ pub fn result(text: &str) {
     let _ = c;
 }
 
-/// The words so far, while you're still talking (shown in the island).
-pub fn live(text: &str) {
-    let c = c_string(text);
+/// The words so far, while you're still talking (shown in the island):
+/// those written down for good, then the preview that may still change.
+pub fn live(sure: &str, unsure: &str) {
+    let c = c_string(&format!("{sure}\u{1F}{unsure}"));
     #[cfg(target_os = "macos")]
     unsafe {
         ffi::notch_live(c.as_ptr())
