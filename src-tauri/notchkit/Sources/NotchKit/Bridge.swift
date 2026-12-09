@@ -34,6 +34,7 @@ public func notch_setup(_ start: UtterStart, _ stop: UtterStop, _ logger: UtterL
     let controller = Controller.shared
     controller.holdDelay = Double(holdMs) / 1000
     controller.setUp()
+    Ducking.recover()
     let ok = KeyTap.shared.install()
     log("key listener \(ok ? "ready" : "waiting for Accessibility access"), mic access: \(Microphone.describe())")
     return ok
@@ -160,4 +161,13 @@ public func notch_fn_usage() -> Int32 {
     CFPreferencesAppSynchronize(domain)
     guard let value = CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? NSNumber else { return -1 }
     return value.int32Value
+}
+
+/// Lower other sound while you talk (Ducking.swift).
+@_cdecl("notch_set_ducking")
+public func notch_set_ducking(_ on: Bool) {
+    DispatchQueue.main.async {
+        Ducking.enabled = on
+        if !on { Ducking.restore() }
+    }
 }

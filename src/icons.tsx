@@ -167,6 +167,15 @@ export const WandIcon = icon(
 
 export const ChevronDownIcon = icon(<path d="m6 9 6 6 6-6" />);
 
+export const VolumeIcon = icon(
+  <>
+    <path d="M11 5 6 9H2v6h4l5 4V5z" />
+    <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+  </>,
+);
+
+export const ArrowRightIcon = icon(<path d="M5 12h14M13 6l6 6-6 6" />);
+
 export const PlusIcon = icon(<path d="M5 12h14M12 5v14" />);
 
 export const HistoryIcon = icon(

@@ -32,7 +32,17 @@ export type Status = {
   format_downloaded: boolean;
   /** Smart formatting is switched on (it runs once its model is downloaded). */
   formatting: boolean;
+  /** Dictionary corrections: when Utter writes `from`, it writes `to`. */
+  replacements: Replacement[];
+  /** The microphone to record from: "built-in", "system" or a mic's name. */
+  mic_choice: string;
+  /** The microphones connected now. */
+  microphones: string[];
+  /** Lower other sound while you talk. */
+  duck: boolean;
 };
+
+export type Replacement = { from: string; to: string };
 
 /** A key, combo or lone modifier. Matches `Shortcut` in lib.rs and Shortcut.swift. */
 export type Shortcut = { code: number; mods: number; label: string };

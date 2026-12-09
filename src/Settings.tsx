@@ -24,6 +24,7 @@ import {
   HistoryIcon,
   KeyboardIcon,
   MicIcon,
+  VolumeIcon,
   WandIcon,
 } from "./icons";
 
@@ -35,6 +36,8 @@ type Props = {
   formatDownload: number | null;
   onFormatDownload: () => void;
   onFormatting: (on: boolean) => void;
+  onMicrophone: (microphone: string) => void;
+  onDuck: (on: boolean) => void;
   onLanguages: (codes: string[]) => void;
   packDownloads: PackDownloads;
   onPackDownload: (code: string) => void;
@@ -66,6 +69,16 @@ export function Settings(props: Props) {
         {status.format_available && (
           <FormattingRow status={status} download={props.formatDownload} onDownload={props.onFormatDownload} onChange={props.onFormatting} />
         )}
+        <Row
+          Icon={MicIcon}
+          title="Microphone"
+          body="The built-in mic is best: Bluetooth headphones sound worse while their mic is on."
+        >
+          <MicrophonePicker status={status} onChange={props.onMicrophone} />
+        </Row>
+        <Row Icon={VolumeIcon} title="Lower other sound while you talk" body="Turns music and videos down while Utter listens, and back up when you stop.">
+          <Switch label="Lower other sound while you talk" on={status.duck} onChange={props.onDuck} />
+        </Row>
       </Group>
 
       <ShortcutsGroup status={status} onChange={onShortcuts} />
@@ -161,6 +174,28 @@ export function Settings(props: Props) {
         Utter 0.1.0 · Speech recognition by whisper.cpp · Nothing you say leaves this Mac
       </p>
     </div>
+  );
+}
+
+/** Which microphone to record from. A chosen mic that isn't connected
+ *  right now is still listed, so the choice isn't lost. */
+function MicrophonePicker({ status, onChange }: { status: Status; onChange: (mic: string) => void }) {
+  const others = status.microphones.filter((m) => !/MacBook|iMac|Built-in/.test(m));
+  const missing = !["built-in", "system", ...others].includes(status.mic_choice);
+  return (
+    <label className="select">
+      <select aria-label="Microphone" value={status.mic_choice} onChange={(e) => onChange(e.target.value)}>
+        <option value="built-in">Built-in mic</option>
+        {others.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+        {missing && <option value={status.mic_choice}>{status.mic_choice} (not connected)</option>}
+        <option value="system">Same as macOS</option>
+      </select>
+      <ChevronDownIcon size={14} />
+    </label>
   );
 }
 

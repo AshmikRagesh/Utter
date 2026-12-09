@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, on } from "./api";
-import { fnConflict, languageName, setupNeeded, type Entry, type Shortcuts, type Status } from "./model";
+import { fnConflict, languageName, setupNeeded, type Entry, type Shortcuts, type Status, type Replacement } from "./model";
 import type { PackDownloads } from "./Languages";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
@@ -196,6 +196,21 @@ export default function App() {
     call("set_shortcuts", { shortcuts });
   };
 
+  const setReplacements = (replacements: Replacement[]) => {
+    setStatus((s) => s && { ...s, replacements });
+    call("set_replacements", { replacements });
+  };
+
+  const setMicrophone = (microphone: string) => {
+    setStatus((s) => s && { ...s, mic_choice: microphone });
+    call("set_microphone", { microphone });
+  };
+
+  const setDuck = (on: boolean) => {
+    setStatus((s) => s && { ...s, duck: on });
+    call("set_duck", { on });
+  };
+
   const setVocabulary = (vocabulary: string) => {
     setStatus((s) => s && { ...s, vocabulary });
     call("set_vocabulary", { vocabulary });
@@ -249,10 +264,17 @@ export default function App() {
                   onRemove={remove}
                 />
               )}
-              {page === "dictionary" && <Dictionary vocabulary={status.vocabulary} onChange={setVocabulary} />}
+              {page === "dictionary" && <Dictionary
+                  vocabulary={status.vocabulary}
+                  onChange={setVocabulary}
+                  replacements={status.replacements}
+                  onReplacements={setReplacements}
+                />}
               {page === "settings" && (
                 <Settings
                   status={status}
+                  onMicrophone={setMicrophone}
+                  onDuck={setDuck}
                   count={visible.length}
                   download={download}
                   onDownload={startDownload}

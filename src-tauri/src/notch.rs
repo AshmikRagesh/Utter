@@ -47,6 +47,7 @@ mod ffi {
         pub fn notch_record_shortcut(done: extern "C" fn(*const c_char));
         pub fn notch_stop_recording();
         pub fn notch_fn_usage() -> i32;
+        pub fn notch_set_ducking(on: bool);
     }
 }
 
@@ -147,6 +148,15 @@ pub fn request_microphone() {
 }
 
 /// The shortcuts as JSON (see `Shortcuts` in lib.rs).
+/// Lower other sound while you talk.
+pub fn set_ducking(on: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        ffi::notch_set_ducking(on)
+    }
+    let _ = on;
+}
+
 pub fn set_shortcuts(json: &str) {
     let c = c_string(json);
     #[cfg(target_os = "macos")]

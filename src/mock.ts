@@ -51,6 +51,10 @@ let status: Status = {
   format_available: true,
   format_downloaded: !params.has("setup") && !params.has("noformat"),
   formatting: true,
+  replacements: [{ from: "kubernetis", to: "Kubernetes" }],
+  mic_choice: "built-in",
+  microphones: ["MacBook Air Microphone", "AirPods Pro"],
+  duck: true,
 };
 
 let stopRecording: ((v: null) => void) | undefined;
@@ -140,6 +144,15 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       status = { ...status, format_downloaded: true };
       return;
     }
+    case "set_replacements":
+      status = { ...status, replacements: args?.replacements as Status["replacements"] };
+      return;
+    case "set_microphone":
+      status = { ...status, mic_choice: String(args?.microphone) };
+      return;
+    case "set_duck":
+      status = { ...status, duck: args?.on as boolean };
+      return;
     case "set_formatting":
       status = { ...status, formatting: args?.on as boolean };
       return;

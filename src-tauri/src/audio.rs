@@ -37,9 +37,11 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// Opens the default microphone and starts recording.
-    /// `on_level` is called about 60 times a second with a 0..1 loudness value.
-    pub fn start(on_level: impl Fn(f32) + Send + 'static) -> Result<Self> {
+    /// Opens the microphone `mic` names (see `pick_device`) and starts
+    /// recording. `on_level` is called about 60 times a second with a 0..1
+    /// loudness value.
+    pub fn start(mic: &str, on_level: impl Fn(f32) + Send + 'static) -> Result<Self> {
+        let mic = mic.to_string();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
         let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(48_000 * 30)));
@@ -48,7 +50,7 @@ impl Recording {
         // cpal streams can't move between threads on macOS, so one thread owns
         // the stream for the whole recording.
         let handle = std::thread::spawn(move || {
-            let opened = open_stream(buffer.clone(), on_level);
+            let opened = open_stream(&mic, buffer.clone(), on_level);
             let (stream, sample_rate) = match opened {
                 Ok(v) => v,
                 Err(e) => {
@@ -152,14 +154,49 @@ pub fn read_wav(path: &std::path::Path) -> Result<(Vec<f32>, u32)> {
     Ok((mono, spec.sample_rate))
 }
 
+/// Record from the Mac's own microphone: Bluetooth headphones switch to
+/// low-quality call sound while their mic is in use, and music in them
+/// drops out. The default.
+pub const BUILT_IN: &str = "built-in";
+/// Record from whatever macOS has as its input.
+pub const SYSTEM: &str = "system";
+
+fn device_name(device: &cpal::Device) -> String {
+    device.description().map(|d| d.name().to_string()).unwrap_or_default()
+}
+
+/// The Mac's own microphone, by name ("MacBook Air Microphone").
+fn is_built_in(name: &str) -> bool {
+    ["MacBook", "iMac", "Built-in"].iter().any(|n| name.contains(n))
+}
+
+/// The names of the microphones connected now.
+pub fn microphones() -> Vec<String> {
+    let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
+    let mut names: Vec<String> = devices.map(|d| device_name(&d)).filter(|n| !n.is_empty()).collect();
+    names.dedup();
+    names
+}
+
+/// `mic` is `BUILT_IN`, `SYSTEM` or a microphone's name. One that isn't
+/// connected falls back to the built-in mic, then to the system's.
+fn pick_device(mic: &str) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let find = |want: &dyn Fn(&str) -> bool| host.input_devices().ok()?.find(|d| want(&device_name(d)));
+    let chosen = match mic {
+        SYSTEM => None,
+        BUILT_IN => find(&is_built_in),
+        name => find(&|n| n == name).or_else(|| find(&is_built_in)),
+    };
+    chosen.or_else(|| host.default_input_device())
+}
+
 fn open_stream(
+    mic: &str,
     buffer: Arc<Mutex<Vec<f32>>>,
     on_level: impl Fn(f32) + Send + 'static,
 ) -> Result<(cpal::Stream, u32)> {
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| anyhow!("No microphone found"))?;
+    let device = pick_device(mic).ok_or_else(|| anyhow!("No microphone found"))?;
     let config = device.default_input_config()?;
     let sample_rate = config.sample_rate();
     let channels = config.channels() as usize;

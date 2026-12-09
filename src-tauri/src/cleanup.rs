@@ -178,3 +178,87 @@ mod tests {
         assert_eq!(clean("[BLANK_AUDIO]"), "");
     }
 }
+
+/// One of your dictionary's corrections: when Utter writes `from`, it writes
+/// `to` instead.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Replacement {
+    pub from: String,
+    pub to: String,
+}
+
+/// Applies your corrections: whole words or phrases only, ignoring case
+/// (so "jason" fixes "Jason" but not "jasonville"). Works in any script.
+pub fn replace(text: &str, replacements: &[Replacement]) -> String {
+    let mut out = text.to_string();
+    for r in replacements {
+        let from = r.from.trim();
+        if from.is_empty() {
+            continue;
+        }
+        out = replace_one(&out, from, r.to.trim());
+        if r.to.trim().is_empty() {
+            // A word taken out: no double space or space before a comma left behind.
+            out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+            for p in [" ,", " .", " ?", " !"] {
+                out = out.replace(p, &p[1..]);
+            }
+        }
+    }
+    out
+}
+
+fn replace_one(text: &str, from: &str, to: &str) -> String {
+    let lower: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    let chars: Vec<char> = text.chars().collect();
+    let want: Vec<char> = from.chars().flat_map(char::to_lowercase).collect();
+    // Lowercasing can change the length of a few letters (İ); then match as is.
+    let (hay, original) = if lower.len() == chars.len() { (lower, &chars) } else { (chars.clone(), &chars) };
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || is_mark(*c));
+    let mut out = String::new();
+    let mut i = 0;
+    while i < hay.len() {
+        let fits = hay[i..].starts_with(&want)
+            && !word(if i == 0 { None } else { hay.get(i - 1) })
+            && !word(hay.get(i + want.len()));
+        if fits && !want.is_empty() {
+            out.push_str(to);
+            i += want.len();
+        } else {
+            out.push(original[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Vowel signs and other combining marks (Malayalam, Hindi...) are part of
+/// a word.
+fn is_mark(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F | 0x0900..=0x0DFF | 0x1CD0..=0x1CFF | 0x200C | 0x200D)
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+
+    fn r(from: &str, to: &str) -> Replacement {
+        Replacement { from: from.into(), to: to.into() }
+    }
+
+    #[test]
+    fn replaces_whole_words_ignoring_case() {
+        let rules = [r("kubernetis", "Kubernetes"), r("jason", "Jaison")];
+        assert_eq!(replace("Deploy to Kubernetis, then ask Jason.", &rules), "Deploy to Kubernetes, then ask Jaison.");
+        assert_eq!(replace("jasonville", &rules), "jasonville");
+        assert_eq!(replace("So basically, it works basically.", &[r("basically", "")]), "So, it works.");
+    }
+
+    #[test]
+    fn replaces_phrases_and_other_scripts() {
+        assert_eq!(replace("ping me on what's app", &[r("what's app", "WhatsApp")]), "ping me on WhatsApp");
+        assert_eq!(replace("ഞാൻ ഉട്ടർ ഉപയോഗിക്കുന്നു", &[r("ഉട്ടർ", "Utter")]), "ഞാൻ Utter ഉപയോഗിക്കുന്നു");
+        // Not inside a longer Malayalam word.
+        assert_eq!(replace("ഉട്ടറിൽ", &[r("ഉട്ടർ", "Utter")]), "ഉട്ടറിൽ");
+    }
+}

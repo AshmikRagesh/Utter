@@ -1,10 +1,17 @@
 import { useState } from "react";
-import { parseWords } from "./model";
-import { BookIcon, CloseIcon, PlusIcon } from "./icons";
+import { parseWords, type Replacement } from "./model";
+import { ArrowRightIcon, BookIcon, CloseIcon, PlusIcon } from "./icons";
 
 const EXAMPLES = ["Kubernetes", "Figma", "Priya", "Q3 OKRs"];
 
-export function Dictionary({ vocabulary, onChange }: { vocabulary: string; onChange: (v: string) => void }) {
+type Props = {
+  vocabulary: string;
+  onChange: (v: string) => void;
+  replacements: Replacement[];
+  onReplacements: (r: Replacement[]) => void;
+};
+
+export function Dictionary({ vocabulary, onChange, replacements, onReplacements }: Props) {
   const words = parseWords(vocabulary);
   const [draft, setDraft] = useState("");
   const [added, setAdded] = useState<string | null>(null);
@@ -81,6 +88,59 @@ export function Dictionary({ vocabulary, onChange }: { vocabulary: string; onCha
           </ul>
         </section>
       )}
+      <Replacements value={replacements} onChange={onReplacements} />
     </div>
+  );
+}
+
+/** Corrections: when Utter writes one thing, write another. For words it
+ *  keeps getting wrong in the same way, in any language. */
+function Replacements({ value, onChange }: { value: Replacement[]; onChange: (r: Replacement[]) => void }) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const add = () => {
+    if (!from.trim()) return;
+    const rest = value.filter((r) => r.from.trim().toLowerCase() !== from.trim().toLowerCase());
+    onChange([...rest, { from: from.trim(), to: to.trim() }]);
+    setFrom("");
+    setTo("");
+  };
+  return (
+    <section className="replacements">
+      <header className="page-head small">
+        <h2>Corrections</h2>
+        <p className="page-sub">When Utter writes something wrong the same way every time, fix it here. Whole words only, any language.</p>
+      </header>
+      <form
+        className="add-word replace-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <input value={from} onChange={(e) => setFrom(e.target.value)} placeholder="When Utter writes" aria-label="When Utter writes" spellCheck={false} />
+        <ArrowRightIcon size={16} className="replace-arrow" aria-hidden />
+        <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Write this instead" aria-label="Write this instead" spellCheck={false} />
+        <button className="btn primary" type="submit" disabled={!from.trim()}>
+          <PlusIcon size={14} strokeWidth={2.25} />
+          Add
+        </button>
+      </form>
+      <p className="hint">Leave the second box empty to remove a word, like a filler you always say.</p>
+      {value.length > 0 && (
+        <ul className="card replace-list">
+          {value.map((r) => (
+            <li key={r.from.toLowerCase()}>
+              <span className="replace-from">{r.from}</span>
+              <ArrowRightIcon size={14} className="replace-arrow" aria-hidden />
+              <span className="replace-to">{r.to || <em>nothing</em>}</span>
+              <button className="icon-btn" aria-label={`Remove the correction for ${r.from}`} onClick={() => onChange(value.filter((x) => x !== r))}>
+                <CloseIcon size={13} strokeWidth={2.25} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -126,13 +126,29 @@ struct Settings {
     shortcuts: Option<Shortcuts>,
     /// Smart formatting (formatter.rs), used once its model is downloaded.
     formatting: bool,
+    /// Your dictionary's corrections: "what Utter writes" → "what you want".
+    replacements: Vec<cleanup::Replacement>,
+    /// Which microphone to record from (audio::pick_device).
+    microphone: String,
+    /// Lower other sound while you talk.
+    duck: bool,
     #[serde(skip_serializing)]
     hotkey: Option<LegacyHotkey>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { languages: None, language: None, vocabulary: String::new(), shortcuts: None, formatting: true, hotkey: None }
+        Self {
+            languages: None,
+            language: None,
+            vocabulary: String::new(),
+            shortcuts: None,
+            formatting: true,
+            replacements: Vec::new(),
+            microphone: audio::BUILT_IN.into(),
+            duck: true,
+            hotkey: None,
+        }
     }
 }
 
@@ -172,6 +188,9 @@ struct AppState {
     vocabulary: Mutex<String>,
     shortcuts: Mutex<Shortcuts>,
     formatting: Mutex<bool>,
+    replacements: Mutex<Vec<cleanup::Replacement>>,
+    microphone: Mutex<String>,
+    duck: Mutex<bool>,
     model_loading: Mutex<bool>,
     model_name: Mutex<String>,
     user_name: String,
@@ -199,6 +218,12 @@ struct Status {
     format_available: bool,
     format_downloaded: bool,
     formatting: bool,
+    replacements: Vec<cleanup::Replacement>,
+    /// The chosen microphone (audio::BUILT_IN, audio::SYSTEM or a name),
+    /// and those connected now.
+    mic_choice: String,
+    microphones: Vec<String>,
+    duck: bool,
 }
 
 fn app() -> &'static AppHandle {
@@ -306,7 +331,7 @@ extern "C" fn on_start() {
         let state = app().state::<AppState>();
         let started = match test_audio() {
             Some(file) => audio::Recording::from_file(&file, notch::level),
-            None => audio::Recording::start(notch::level),
+            None => audio::Recording::start(&state.microphone.lock().unwrap().clone(), notch::level),
         };
         let mut rec = state.rec.lock().unwrap();
         match started {
@@ -434,7 +459,8 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             notch::result("");
             return;
         }
-        let mut text = cleanup::clean(&raw);
+        let replacements = state.replacements.lock().unwrap().clone();
+        let mut text = cleanup::replace(&cleanup::clean(&raw), &replacements);
         log!(
             "transcribed the last {:.2}s of {:.2}s in {} ms: {} chars raw, {} after cleanup",
             rest_seconds,
@@ -451,6 +477,8 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
                 progress.rolling.finish(&model, &cleanup::clean(&last), &vocabulary)
             };
         }
+        // Again after formatting, which may have rewritten a corrected word.
+        let text = cleanup::replace(&text, &replacements);
         log!("ready {} ms after you stopped", stopped.elapsed().as_millis());
         // Test mode: the text goes into a file next to the audio (a.wav →
         // a.wav.txt) instead of into your apps and history.
@@ -543,6 +571,10 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         format_available: formatter::available(),
         format_downloaded: model::format_model(&app).is_some(),
         formatting: *state.formatting.lock().unwrap(),
+        replacements: state.replacements.lock().unwrap().clone(),
+        mic_choice: state.microphone.lock().unwrap().clone(),
+        microphones: audio::microphones(),
+        duck: *state.duck.lock().unwrap(),
     }
 }
 
@@ -550,6 +582,26 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
 async fn download_format_model(app: AppHandle) -> Result<(), String> {
     model::download_format_model(&app).await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+fn set_replacements(app: AppHandle, state: State<AppState>, replacements: Vec<cleanup::Replacement>) {
+    *state.replacements.lock().unwrap() = replacements.into_iter().filter(|r| !r.from.trim().is_empty()).collect();
+    save_settings(&app, &state);
+}
+
+#[tauri::command]
+fn set_microphone(app: AppHandle, state: State<AppState>, microphone: String) {
+    log!("microphone: {microphone}");
+    *state.microphone.lock().unwrap() = microphone;
+    save_settings(&app, &state);
+}
+
+#[tauri::command]
+fn set_duck(app: AppHandle, state: State<AppState>, on: bool) {
+    *state.duck.lock().unwrap() = on;
+    notch::set_ducking(on);
+    save_settings(&app, &state);
 }
 
 #[tauri::command]
@@ -649,6 +701,9 @@ fn save_settings(app: &AppHandle, state: &AppState) {
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         shortcuts: Some(state.shortcuts.lock().unwrap().clone()),
         formatting: *state.formatting.lock().unwrap(),
+        replacements: state.replacements.lock().unwrap().clone(),
+        microphone: state.microphone.lock().unwrap().clone(),
+        duck: *state.duck.lock().unwrap(),
         hotkey: None,
     };
     store::save(app, store::SETTINGS, &settings);
@@ -767,6 +822,9 @@ pub fn run() {
             vocabulary: Mutex::new(String::new()),
             shortcuts: Mutex::new(Shortcuts::default()),
             formatting: Mutex::new(true),
+            replacements: Mutex::new(Vec::new()),
+            microphone: Mutex::new(audio::BUILT_IN.into()),
+            duck: Mutex::new(true),
             model_loading: Mutex::new(false),
             model_name: Mutex::new(String::new()),
             user_name: first_name(),
@@ -785,7 +843,11 @@ pub fn run() {
                     *state.languages.lock().unwrap() = settings.languages();
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
                     *state.formatting.lock().unwrap() = settings.formatting;
+                    *state.replacements.lock().unwrap() = settings.replacements;
+                    *state.microphone.lock().unwrap() = settings.microphone;
+                    *state.duck.lock().unwrap() = settings.duck;
                 }
+                notch::set_ducking(*state.duck.lock().unwrap());
             }
             if let Ok(dir) = app.path().app_data_dir() {
                 formatter::FORMATTER.setup(&dir);
@@ -813,6 +875,9 @@ pub fn run() {
             download_model,
             download_format_model,
             set_formatting,
+            set_replacements,
+            set_microphone,
+            set_duck,
             set_languages,
             download_pack,
             set_vocabulary,

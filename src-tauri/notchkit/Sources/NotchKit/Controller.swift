@@ -157,7 +157,13 @@ final class LevelMeter {
 final class Controller: ObservableObject {
     static let shared = Controller()
 
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet {
+            guard UserDefaults.standard.string(forKey: "utter.preview") == nil else { return }
+            if phase == .listening && oldValue != .listening { Ducking.duck() }
+            if phase != .listening && oldValue == .listening { Ducking.restore() }
+        }
+    }
     @Published private(set) var note: Note?
     @Published private(set) var locked = false
     @Published private(set) var appIcon: NSImage?
