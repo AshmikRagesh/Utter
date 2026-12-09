@@ -73,6 +73,25 @@ With smart formatting on, finished paragraphs are formatted while you're still t
 (`formatter::Rolling`). When you stop, only the last few seconds of audio and the last paragraph are
 left, so a one-minute dictation is ready about as fast as a short one.
 
+### Languages
+
+Choose the languages you speak (setup, or Settings → Languages). With several, Whisper tells which
+one each piece of a dictation is in and picks among yours; with none, any language.
+
+Whisper barely knows most Indian languages, so 11 of them have a **language pack**: AI4Bharat's
+IndicConformer (120M parameters, one per language, about 470 MB, downloaded when you add the
+language, runs on the CPU through ONNX Runtime). On 25 FLEURS test recordings per language:
+
+| Language  | Characters wrong, pack | Whisper large-v3-turbo |
+|-----------|------------------------|------------------------|
+| Malayalam | 7%                     | 95%                    |
+| Kannada   | 4%                     | 55%                    |
+| Tamil     | 13%                    | 30%                    |
+| Hindi     | 4%                     | 10%                    |
+
+Packs: Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Punjabi, Tamil, Telugu, Urdu
+(`indic.rs`). Whisper still decides the language; a piece in a pack language is written by the pack.
+
 ### Only what you said
 
 Before Whisper runs, Silero voice detection (`vad.rs`, 885 KB, shipped in the app) checks the
@@ -172,6 +191,9 @@ cd src-tauri && cargo run --release --example transcribe -- \
   ~/Library/Application\ Support/app.utter.desktop/models/ggml-large-v3-turbo-q5_0.bin /tmp/t.wav en
 ```
 
+Languages: pass codes as the last argument (`ml`, or `en,ml` to let it detect), and
+`UTTER_PACKS="$M/indic"` to use downloaded language packs.
+
 Add smart formatting to that check (several .wav files can be given at once):
 
 ```bash
@@ -243,3 +265,6 @@ OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT). Smart format
 [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
 [Qwen3 4B Instruct 2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) (Apache 2.0). Voice
 detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), whisper.cpp's conversion.
+Language packs: [AI4Bharat IndicConformer](https://github.com/AI4Bharat/IndicConformerASR) (MIT),
+ONNX exports by [sulabhkatiyar](https://huggingface.co/sulabhkatiyar/indicconformer-120m-onnx)
+(CC-BY-4.0), run with [ONNX Runtime](https://onnxruntime.ai) (MIT) through `ort`.

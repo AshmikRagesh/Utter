@@ -18,6 +18,8 @@ export type Status = {
   history: Entry[];
   /** Whisper codes of the languages you speak; empty: any, detected each time. */
   languages: string[];
+  /** Languages whose pack is downloaded. */
+  packs: string[];
   vocabulary: string;
   accessibility: boolean;
   microphone: "not_asked" | "denied" | "allowed";
@@ -99,6 +101,8 @@ export function fnConflict(status: Status): string | null {
 export function setupNeeded(status: Status): boolean {
   return (
     !status.model_downloaded ||
+    status.languages.length === 0 ||
+    missingPacks(status).length > 0 ||
     !status.accessibility ||
     status.microphone !== "allowed" ||
     fnConflict(status) !== null
@@ -112,10 +116,25 @@ export const FORMAT_MODEL_GB = 2.5;
 /** Typing speed used for "time saved": a typical adult types about 40 words a minute. */
 export const TYPING_WPM = 40;
 
-/** Languages Whisper writes down well, by its codes. */
+/** Indian languages with a pack: AI4Bharat's IndicConformer, far more
+ *  accurate for them than Whisper (Malayalam: 7% of characters wrong vs 95%). */
+export const PACK_LANGUAGES = ["as", "bn", "gu", "hi", "kn", "ml", "mr", "pa", "ta", "te", "ur"];
+export const PACK_MB = 470;
+
+/** Languages you speak that have a pack you haven't downloaded. */
+export function missingPacks(status: Status): string[] {
+  return status.languages.filter((c) => PACK_LANGUAGES.includes(c) && !status.packs.includes(c));
+}
+
+export function languageName(code: string): string {
+  return LANGUAGES.find(([c]) => c === code)?.[1] ?? code;
+}
+
+/** The languages you can pick, by Whisper's codes. */
 export const LANGUAGES: [string, string][] = [
   ["en", "English"],
   ["ar", "Arabic"],
+  ["as", "Assamese"],
   ["bn", "Bengali"],
   ["zh", "Chinese"],
   ["nl", "Dutch"],

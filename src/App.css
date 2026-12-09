@@ -1600,6 +1600,65 @@ kbd {
   cursor: pointer;
 }
 
+/* Language packs: one line per language you speak that has one. */
+.packs {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 6px 62px;
+}
+
+.srow.no-icon + .packs,
+.step-extra .packs {
+  padding-left: 0;
+}
+
+.packs li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px dashed var(--line);
+}
+
+.step-extra .packs li:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.pack-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pack-text h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.pack-text p {
+  margin-bottom: 0;
+}
+
+.packs + .srow {
+  border-top: 1px solid var(--line);
+}
+
+.pack-text p {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.step-extra {
+  margin-top: 10px;
+}
+
+.step-extra .langs {
+  justify-content: flex-start;
+  max-width: none;
+}
+
 .keys {
   display: flex;
   gap: 4px;

@@ -44,22 +44,35 @@ impl Engine {
     }
 
     /// `audio` must be 16 kHz mono. `languages` are the codes the speaker
-    /// uses, like ["en", "ml"]: with one, Whisper writes in it; with several,
-    /// it picks the likeliest of them for this audio; with none, any language.
+    /// uses, like ["en", "ml"]: with one, it's written in that; with several,
+    /// Whisper picks the likeliest of them for this audio; with none, any
+    /// language. A language with a downloaded pack (indic.rs) is written down
+    /// by that instead of Whisper.
     /// `previous` is what came just before this audio in the same dictation
     /// (when a long dictation is transcribed piece by piece), so Whisper
     /// carries on the sentence and its style.
     pub fn transcribe(&self, audio: &[f32], languages: &[String], vocabulary: &str, previous: &str) -> Result<Heard> {
         let guard = self.ctx.lock().unwrap();
         let ctx = guard.as_ref().ok_or_else(|| anyhow!("The speech model isn't loaded yet"))?;
-        let mut state = ctx
-            .create_state()
-            .map_err(|e| anyhow!("Couldn't start transcription: {e:?}"))?;
+        let new_state = || ctx.create_state().map_err(|e| anyhow!("Couldn't start transcription: {e:?}"));
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
 
-        let language = match languages {
-            [one] => one.clone(),
-            _ => detect(&mut state, audio, languages, threads)?,
+        let (language, state) = match languages {
+            [one] => (one.clone(), None),
+            _ => {
+                let mut state = new_state()?;
+                (detect(&mut state, audio, languages, threads)?, Some(state))
+            }
+        };
+        if crate::indic::PACKS.installed(&language) {
+            drop(state);
+            drop(guard);
+            let text = crate::indic::PACKS.transcribe(&language, audio)?;
+            return Ok(Heard { text, language });
+        }
+        let mut state = match state {
+            Some(state) => state,
+            None => new_state()?,
         };
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some(&language));

@@ -40,7 +40,8 @@ let status: Status = {
   model_loading: false,
   model_name: "Whisper large-v3-turbo",
   history: sampleHistory(),
-  languages: params.has("empty") ? [] : ["en", "ml"],
+  languages: params.has("empty") || params.has("setup") ? [] : ["en", "ml"],
+  packs: [] as string[],
   vocabulary: "Utter, Figma, Priya, Tauri",
   accessibility: !params.has("setup"),
   microphone: params.has("setup") ? "not_asked" : "allowed",
@@ -70,6 +71,15 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
   switch (command) {
     case "get_status":
       return { ...status, history: [...status.history] };
+    case "download_pack": {
+      const language = String(args?.language);
+      for (let i = 1; i <= 20; i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        emit("pack-download-progress", { language, downloaded: i * 5, total: 100 });
+      }
+      status = { ...status, packs: [...status.packs, language] };
+      return;
+    }
     case "set_languages":
       status = { ...status, languages: args?.languages as string[] };
       return;

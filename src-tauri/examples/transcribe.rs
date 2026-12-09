@@ -33,6 +33,9 @@ fn main() {
     let format_model = std::env::var_os("UTTER_FORMAT_MODEL").map(std::path::PathBuf::from);
     let formatter = &utter_lib::formatter::FORMATTER;
 
+    if let Some(dir) = std::env::var_os("UTTER_PACKS") {
+        utter_lib::indic::PACKS.setup(dir.into());
+    }
     let engine = utter_lib::transcribe::Engine::default();
     let t = Instant::now();
     engine.load(Path::new(&model)).expect("load model");

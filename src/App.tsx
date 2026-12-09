@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, on } from "./api";
-import { fnConflict, setupNeeded, type Entry, type Shortcuts, type Status } from "./model";
+import { fnConflict, languageName, setupNeeded, type Entry, type Shortcuts, type Status } from "./model";
+import type { PackDownloads } from "./Languages";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
@@ -31,6 +32,7 @@ export default function App() {
   const [page, setPage] = useState<Page>("home");
   const [download, setDownload] = useState<number | null>(null);
   const [formatDownload, setFormatDownload] = useState<number | null>(null);
+  const [packDownloads, setPackDownloads] = useState<PackDownloads>({});
   const [toast, setToast] = useState<Toast | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const pendingDeletes = useRef(new Map<number, number>());
@@ -64,6 +66,9 @@ export default function App() {
       ),
       on<{ downloaded: number; total: number }>("format-download-progress", (p) =>
         setFormatDownload(p.total ? p.downloaded / p.total : 0),
+      ),
+      on<{ language: string; downloaded: number; total: number }>("pack-download-progress", (p) =>
+        setPackDownloads((d) => (p.language in d ? { ...d, [p.language]: p.total ? p.downloaded / p.total : 0 } : d)),
       ),
       on<string>("app-error", (text) => showToast({ text, tone: "error" })),
       on("model-ready", () => refresh()),
@@ -119,6 +124,19 @@ export default function App() {
       showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
     } finally {
       setFormatDownload(null);
+      refresh();
+    }
+  };
+
+  const startPackDownload = async (language: string) => {
+    setPackDownloads((d) => ({ ...d, [language]: 0 }));
+    try {
+      await call("download_pack", { language });
+      showToast({ text: `${languageName(language)} is ready` });
+    } catch (e) {
+      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
+    } finally {
+      setPackDownloads(({ [language]: _, ...rest }) => rest);
       refresh();
     }
   };
@@ -220,7 +238,16 @@ export default function App() {
           {status && (
             <div className="page" key={page}>
               {page === "home" && (
-                <Home status={status} history={visible} download={download} onDownload={startDownload} onRemove={remove} />
+                <Home
+                  status={status}
+                  history={visible}
+                  download={download}
+                  onDownload={startDownload}
+                  onLanguages={setLanguages}
+                  packDownloads={packDownloads}
+                  onPackDownload={startPackDownload}
+                  onRemove={remove}
+                />
               )}
               {page === "dictionary" && <Dictionary vocabulary={status.vocabulary} onChange={setVocabulary} />}
               {page === "settings" && (
@@ -233,6 +260,8 @@ export default function App() {
                   onFormatDownload={startFormatDownload}
                   onFormatting={setFormatting}
                   onLanguages={setLanguages}
+                  packDownloads={packDownloads}
+                  onPackDownload={startPackDownload}
                   onShortcuts={setShortcuts}
                   onClear={clearHistory}
                 />

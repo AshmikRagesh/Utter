@@ -51,19 +51,57 @@ pub fn format_model(app: &AppHandle) -> Option<PathBuf> {
 
 /// Downloads the Whisper model, reporting progress as `download-progress`.
 pub async fn download(app: &AppHandle) -> Result<PathBuf> {
-    download_file(app, MODEL_URL, MODEL_FILE, "download-progress").await
+    download_file(app, MODEL_URL, &models_dir(app).join(MODEL_FILE), |p| {
+        let _ = app.emit("download-progress", p);
+    })
+    .await
 }
 
 /// Downloads the smart formatting model, reporting progress as `format-download-progress`.
 pub async fn download_format_model(app: &AppHandle) -> Result<PathBuf> {
-    download_file(app, crate::formatter::MODEL_URL, crate::formatter::MODEL_FILE, "format-download-progress").await
+    download_file(app, crate::formatter::MODEL_URL, &models_dir(app).join(crate::formatter::MODEL_FILE), |p| {
+        let _ = app.emit("format-download-progress", p);
+    })
+    .await
 }
 
-async fn download_file(app: &AppHandle, url: &str, file_name: &str, event: &str) -> Result<PathBuf> {
-    let dir = models_dir(app);
-    let dest = dir.join(file_name);
-    tokio::fs::create_dir_all(&dir).await?;
+/// Where language packs (indic.rs) live.
+pub fn packs_dir(app: &AppHandle) -> PathBuf {
+    models_dir(app).join("indic")
+}
+
+#[derive(Clone, serde::Serialize)]
+struct PackProgress {
+    language: String,
+    downloaded: u64,
+    total: u64,
+}
+
+/// Downloads `code`'s language pack, reporting progress as `pack-download-progress`.
+pub async fn download_pack(app: &AppHandle, code: &str) -> Result<()> {
+    let dir = packs_dir(app);
+    for (url, file) in crate::indic::pack_files(code) {
+        let dest = dir.join(&file);
+        if dest.exists() {
+            continue;
+        }
+        download_file(app, &url, &dest, |p: Progress| {
+            // The vocabulary is tiny: only the model's progress is shown.
+            if file.ends_with(".onnx") {
+                let _ = app.emit("pack-download-progress", PackProgress { language: code.into(), downloaded: p.downloaded, total: p.total });
+            }
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+async fn download_file(_app: &AppHandle, url: &str, dest: &std::path::Path, emit: impl Fn(Progress)) -> Result<PathBuf> {
+    let dir = dest.parent().ok_or_else(|| anyhow!("Nowhere to save the download"))?;
+    tokio::fs::create_dir_all(dir).await?;
+    let file_name = dest.file_name().unwrap_or_default().to_string_lossy();
     let partial = dir.join(format!("{file_name}.part"));
+    let dest = dest.to_path_buf();
 
     let response = reqwest::get(url).await?.error_for_status()?;
     let total = response.content_length().unwrap_or(0);
@@ -77,7 +115,7 @@ async fn download_file(app: &AppHandle, url: &str, file_name: &str, event: &str)
         file.write_all(&chunk).await?;
         downloaded += chunk.len() as u64;
         if last_emit.elapsed() > Duration::from_millis(100) {
-            let _ = app.emit(event, Progress { downloaded, total });
+            emit(Progress { downloaded, total });
             last_emit = Instant::now();
         }
     }
@@ -89,6 +127,6 @@ async fn download_file(app: &AppHandle, url: &str, file_name: &str, event: &str)
         return Err(anyhow!("The download was interrupted. Please try again."));
     }
     tokio::fs::rename(&partial, &dest).await?;
-    let _ = app.emit(event, Progress { downloaded, total });
+    emit(Progress { downloaded, total });
     Ok(dest)
 }

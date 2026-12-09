@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
+import { LanguagePicker, PackRows, type PackDownloads } from "./Languages";
 import {
   fnConflict,
   handsFreeLabel,
   keyLabel,
   FORMAT_MODEL_GB,
-  LANGUAGES,
   MODEL_MB,
   sameShortcut,
   type Recorded,
@@ -19,13 +19,11 @@ import {
   HandsFreeIcon,
   CheckIcon,
   ChevronDownIcon,
-  CloseIcon,
   ChipIcon,
   GlobeIcon,
   HistoryIcon,
   KeyboardIcon,
   MicIcon,
-  PlusIcon,
   WandIcon,
 } from "./icons";
 
@@ -38,6 +36,8 @@ type Props = {
   onFormatDownload: () => void;
   onFormatting: (on: boolean) => void;
   onLanguages: (codes: string[]) => void;
+  packDownloads: PackDownloads;
+  onPackDownload: (code: string) => void;
   onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
 };
@@ -62,6 +62,7 @@ export function Settings(props: Props) {
         >
           <LanguagePicker value={status.languages} onChange={onLanguages} />
         </Row>
+        <PackRows status={status} downloads={props.packDownloads} onDownload={props.onPackDownload} />
         {status.format_available && (
           <FormattingRow status={status} download={props.formatDownload} onDownload={props.onFormatDownload} onChange={props.onFormatting} />
         )}
@@ -421,38 +422,6 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="group-title">{title}</h2>
       <div className="card rows">{children}</div>
     </section>
-  );
-}
-
-/** The languages you speak, as removable chips, and a menu to add one. */
-function LanguagePicker({ value, onChange }: { value: string[]; onChange: (codes: string[]) => void }) {
-  const name = (code: string) => LANGUAGES.find(([c]) => c === code)?.[1] ?? code;
-  const rest = LANGUAGES.filter(([code]) => !value.includes(code));
-  return (
-    <div className="langs">
-      {value.length === 0 && <span className="lang any">Any language</span>}
-      {value.map((code) => (
-        <span className="lang" key={code}>
-          {name(code)}
-          <button aria-label={`Remove ${name(code)}`} title="Remove" onClick={() => onChange(value.filter((c) => c !== code))}>
-            <CloseIcon size={11} />
-          </button>
-        </span>
-      ))}
-      <label className="lang-add" title="Add a language">
-        <PlusIcon size={13} />
-        <select value="" onChange={(e) => e.target.value && onChange([...value, e.target.value])} aria-label="Add a language">
-          <option value="" disabled>
-            Add a language
-          </option>
-          {rest.map(([code, label]) => (
-            <option key={code} value={code}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
   );
 }
 

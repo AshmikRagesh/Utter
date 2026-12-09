@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod cleanup;
 pub mod formatter;
+pub mod indic;
 pub mod live;
 pub mod log;
 pub mod model;
@@ -185,6 +186,8 @@ struct Status {
     model_name: String,
     history: Vec<Entry>,
     languages: Vec<String>,
+    /// Languages whose pack (indic.rs) is downloaded.
+    packs: Vec<String>,
     vocabulary: String,
     accessibility: bool,
     microphone: notch::MicAccess,
@@ -530,6 +533,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         model_name: state.model_name.lock().unwrap().clone(),
         history: state.history.lock().unwrap().clone(),
         languages: state.languages.lock().unwrap().clone(),
+        packs: indic::PACKS.all_installed(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
@@ -566,8 +570,39 @@ async fn download_model(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn set_languages(app: AppHandle, state: State<AppState>, languages: Vec<String>) {
+    prepare_packs(&languages);
     *state.languages.lock().unwrap() = languages;
     save_settings(&app, &state);
+}
+
+#[tauri::command]
+async fn download_pack(app: AppHandle, language: String) -> Result<(), String> {
+    if !indic::has_pack(&language) {
+        return Err(format!("There's no language pack for {language}"));
+    }
+    model::download_pack(&app, &language).await.map_err(|e| e.to_string())?;
+    log!("{language} language pack downloaded");
+    let languages = app.state::<AppState>().languages.lock().unwrap().clone();
+    prepare_packs(&languages);
+    Ok(())
+}
+
+/// Loads the packs of the languages you speak in the background, so the
+/// first dictation in one doesn't wait, and lets go of the others.
+fn prepare_packs(languages: &[String]) {
+    for code in indic::LANGUAGES {
+        if !languages.iter().any(|l| l == code) {
+            indic::PACKS.unload(code);
+        }
+    }
+    let wanted: Vec<String> = languages.iter().filter(|c| indic::PACKS.installed(c)).cloned().collect();
+    std::thread::spawn(move || {
+        for code in wanted {
+            if let Err(e) = indic::PACKS.prepare(&code) {
+                log!("{code} language pack: {e:#}");
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -755,6 +790,8 @@ pub fn run() {
             if let Ok(dir) = app.path().app_data_dir() {
                 formatter::FORMATTER.setup(&dir);
             }
+            indic::PACKS.setup(model::packs_dir(app.handle()));
+            prepare_packs(&app.state::<AppState>().languages.lock().unwrap());
             match app.path().resolve(vad::MODEL_FILE, tauri::path::BaseDirectory::Resource) {
                 Ok(path) => match app.state::<AppState>().vad.load(&path) {
                     Ok(()) => log!("voice detection ready"),
@@ -777,6 +814,7 @@ pub fn run() {
             download_format_model,
             set_formatting,
             set_languages,
+            download_pack,
             set_vocabulary,
             set_shortcuts,
             record_shortcut,

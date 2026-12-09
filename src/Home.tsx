@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
+import { LanguagePicker, PackAction, packBlurb, type PackDownloads } from "./Languages";
 import {
   computeStats,
   compact,
@@ -9,6 +10,9 @@ import {
   fnConflict,
   keyLabel,
   MODEL_MB,
+  PACK_LANGUAGES,
+  languageName,
+  missingPacks,
   setupNeeded as needsSetup,
   timeLabel,
   TYPING_WPM,
@@ -37,12 +41,16 @@ type Props = {
   history: Entry[];
   download: number | null;
   onDownload: () => void;
+  onLanguages: (codes: string[]) => void;
+  packDownloads: PackDownloads;
+  onPackDownload: (code: string) => void;
   onRemove: (entry: Entry) => void;
 };
 
 const TIP_KEY = "utter.tip.dismissed";
 
-export function Home({ status, history, download, onDownload, onRemove }: Props) {
+export function Home(props: Props) {
+  const { status, history, onRemove } = props;
   const stats = useMemo(() => computeStats(history), [history]);
   const [tipOpen, setTipOpen] = useState(() => localStorage.getItem(TIP_KEY) !== "1");
   const setupNeeded = needsSetup(status);
@@ -66,7 +74,7 @@ export function Home({ status, history, download, onDownload, onRemove }: Props)
       <div className="home-grid">
         <div className="home-main">
           {setupNeeded ? (
-            <Setup status={status} download={download} onDownload={onDownload} />
+            <Setup {...props} />
           ) : (
             <Collapse open={tipOpen}>
               <Tip status={status} onClose={closeTip} />
@@ -150,13 +158,26 @@ function KeyCap({ label }: { label: string }) {
   );
 }
 
-const COUNT_WORDS = ["", "One", "Two", "Three", "Four"];
+const COUNT_WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six"];
 
-function Setup({ status, download, onDownload }: { status: Status; download: number | null; onDownload: () => void }) {
+type Step = {
+  key: string;
+  done: boolean;
+  Icon: typeof GlobeIcon;
+  title: string;
+  body: string;
+  action?: ReactNode;
+  /** Shown under the text, and kept open once the step is done (so you can
+   *  add a second language after the first). */
+  extra?: ReactNode;
+};
+
+function Setup({ status, download, onDownload, onLanguages, packDownloads, onPackDownload }: Props) {
   const mic = status.microphone;
   const talkKey = keyLabel(status);
   const conflict = fnConflict(status);
-  const steps = [
+  const missing = missingPacks(status);
+  const steps: Step[] = [
     {
       key: "model",
       done: status.model_downloaded,
@@ -177,6 +198,25 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
           </button>
         ),
     },
+    {
+      key: "languages",
+      done: status.languages.length > 0,
+      Icon: GlobeIcon,
+      title: "Choose the languages you speak",
+      body: "Utter works out which one you're speaking. Add yours so it never mixes them up.",
+      extra: <LanguagePicker value={status.languages} onChange={onLanguages} />,
+    },
+    // One step per pack you need, each with its own download.
+    ...status.languages
+      .filter((code) => PACK_LANGUAGES.includes(code))
+      .map((code) => ({
+        key: `pack-${code}`,
+        done: !missing.includes(code),
+        Icon: ChipIcon,
+        title: `Get the ${languageName(code)} language pack`,
+        body: packBlurb(code),
+        action: <PackAction code={code} progress={packDownloads[code]} onDownload={onPackDownload} />,
+      })),
     {
       key: "mic",
       done: mic === "allowed",
@@ -246,7 +286,8 @@ function Setup({ status, download, onDownload }: { status: Status; download: num
             <span className="step-mark">{s.done ? <CheckIcon size={14} strokeWidth={2.5} /> : <s.Icon size={15} />}</span>
             <div className="step-text">
               <h3>{s.title}</h3>
-              {!s.done && <p>{s.body}</p>}
+              {!s.done && s.body && <p>{s.body}</p>}
+              {s.extra && <div className="step-extra">{s.extra}</div>}
             </div>
             <div className="step-action">{s.done ? <span className="done-label">Done</span> : s.action}</div>
           </li>
