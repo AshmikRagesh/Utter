@@ -151,7 +151,8 @@ export const VoiceWave: React.FC<{ width: number; t: number; level: (t: number) 
     const h = minH + listening + (wr - listening) * writing;
     const edge = 1 - 0.6 * d ** 1.5;
     const shimmer = 0.5 + 0.5 * Math.sin(t * 7 - d * 9);
-    const op = edge * (1 - writing * (0.5 - 0.5 * shimmer));
+    const room = clamp((width / 2 - Math.abs((i - half) * (barW + gap))) / 10); // bars fade in as the island widens
+    const op = edge * room * (1 - writing * (0.5 - 0.5 * shimmer));
     const col = `rgba(${255 * (1 - 0.61 * writing)},${255 * (1 - 0.18 * writing)},255,${op})`;
     bars.push(<rect key={i} x={i * (barW + gap)} y={19 - h / 2} width={barW} height={h} rx={barW / 2} fill={col} />);
   }

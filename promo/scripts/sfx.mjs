@@ -173,4 +173,45 @@ function noiseBurst(x, start, dur, amp, hp = 2000) {
   wav("music.wav", L, R);
 }
 
+// ---- the voice, without words: a soft breathy tone that swells and falls
+// with the rhythm of each recorded line (src/voice.json), so the island's
+// wave has something to follow but nobody hears a robot reading.
+
+{
+  const { readFileSync } = await import("node:fs");
+  const voice = JSON.parse(readFileSync(new URL("../src/voice.json", import.meta.url), "utf8"));
+  const notes = [220, 277.18, 329.63, 440];
+  for (const [name, { level }] of Object.entries(voice)) {
+    const dur = level.length / 60 + 0.4;
+    const L = buf(dur), R = buf(dur);
+    // smooth the loudness so syllables become gentle swells
+    let e = 0;
+    const envAt = new Float64Array(L.length);
+    for (let i = 0; i < L.length; i++) {
+      const fr = (i / SR) * 60;
+      const a = level[Math.floor(fr)] ?? 0, b = level[Math.floor(fr) + 1] ?? 0;
+      const target = a + (b - a) * (fr % 1);
+      e += (target - e) * (target > e ? 0.0009 : 0.00035);
+      envAt[i] = e;
+    }
+    const breath = buf(dur); for (let i = 0; i < breath.length; i++) breath[i] = rnd();
+    highpass(lowpass(breath, 3200), 700);
+    const phases = notes.map(() => Math.random() * 6);
+    for (let i = 0; i < L.length; i++) {
+      const t = i / SR, env = envAt[i];
+      let tone = 0;
+      notes.forEach((f, k) => {
+        phases[k] += (2 * Math.PI * f * (1 + 0.003 * Math.sin(t * 5.2 + k))) / SR;
+        tone += Math.sin(phases[k]) * (k === 0 ? 0.5 : 0.28);
+      });
+      const v = env * (0.55 * tone + 0.6 * breath[i]);
+      L[i] = v * (1 + 0.08 * Math.sin(t * 1.3)); R[i] = v * (1 - 0.08 * Math.sin(t * 1.3));
+    }
+    lowpass(L, (t) => 1400 + 900 * Math.sin(t * 2.1) ** 2); lowpass(R, (t) => 1400 + 900 * Math.cos(t * 2.1) ** 2);
+    let m = 0; for (let i = 0; i < L.length; i++) m = Math.max(m, Math.abs(L[i]), Math.abs(R[i]));
+    for (let i = 0; i < L.length; i++) { L[i] *= 0.7 / m; R[i] *= 0.7 / m; }
+    wav(`voice-${name}.wav`, L, R);
+  }
+}
+
 console.log("sounds written");

@@ -1,10 +1,11 @@
 // Utter promo, 24 s: dark and flat, serif headlines, the island as the hero
-// on a Mac, changing through every state without a cut. Every dictation is
-// heard: the timeline is built from the recorded lines (src/voice.json), and
-// the island's wave and live words follow the voice.
+// on a Mac, changing through every state without a cut. The timeline and
+// the wave follow the rhythm of real spoken lines (src/voice.json); what you
+// hear is a wordless voice-like tone shaped by that rhythm, not the speech.
 
 import React from "react";
 import { AbsoluteFill, Audio, Img, Sequence, staticFile } from "remotion";
+import { CameraMotionBlur } from "@remotion/motion-blur";
 import {
   AppBadge, Band, bloomStyle, C, clamp, DoneMark, easeOut, FONT, FPS, Island, Key as LKey, Keycap, L, Layout, layoutAt,
   lerp, Lock, measure, noteWidth, NoteRow, popStyle, ramp, smooth, S, sp, Timer, useF, voice, VoiceWave,
@@ -63,7 +64,15 @@ export const T = {
 export const DURATION = 1440;
 const SPOKEN: Beat[] = [MAIN, MAIL, CHAT, SMART, LIST, CARD];
 
-export const Promo24: React.FC = () => {
+/** Motion blur like a real camera shutter (half a frame), so fast moves read as smooth. */
+export const Promo24: React.FC<{ blur?: boolean }> = ({ blur = true }) => (
+  <AbsoluteFill style={{ background: D.canvas }}>
+    {blur ? <CameraMotionBlur shutterAngle={180} samples={6}><Film /></CameraMotionBlur> : <Film />}
+    <Sound />
+  </AbsoluteFill>
+);
+
+const Film: React.FC = () => {
   const f = useF();
   return (
     <AbsoluteFill style={{ background: D.canvas, fontFamily: FONT, overflow: "hidden" }}>
@@ -72,7 +81,6 @@ export const Promo24: React.FC = () => {
       {f >= T.words[0] - 8 && f < T.wordsOut + 12 && <Words />}
       {f >= T.outro - 4 && <Outro />}
       {f >= T.topOpen - 4 && <TopIsland f={f} />}
-      <Sound />
     </AbsoluteFill>
   );
 };
@@ -622,14 +630,17 @@ const UI: [string, number, number][] = [
   ["chime.wav", T.outro + 10, 0.55],
 ];
 
+/** The wordless voice: present, never louder than the music's melody. */
+const VOICE_VOLUME = 0.42;
+
 const Sound: React.FC = () => (
   <>
-    <Audio src={staticFile("sfx/music.wav")} volume={(f) => 0.5 * (1 - 0.6 * talking(f))} />
+    <Audio src={staticFile("sfx/music.wav")} volume={(f) => 0.55 * (1 - 0.3 * talking(f))} />
     {SPOKEN.map((b) => (
-      <Sequence key={b.clip} from={b.v} layout="none"><Audio src={staticFile(`voice/${b.clip}.wav`)} volume={1} /></Sequence>
+      <Sequence key={b.clip} from={b.v} layout="none"><Audio src={staticFile(`sfx/voice-${b.clip}.wav`)} volume={VOICE_VOLUME} /></Sequence>
     ))}
     <Sequence from={HF.v} durationInFrames={HF.end - HF.v + 4} layout="none">
-      <Audio src={staticFile("voice/handsfree.wav")} volume={(f) => 1 - ramp(f, HF.end - HF.v - 14, HF.end - HF.v + 2)} />
+      <Audio src={staticFile("sfx/voice-handsfree.wav")} volume={(f) => VOICE_VOLUME * (1 - ramp(f, HF.end - HF.v - 14, HF.end - HF.v + 2))} />
     </Sequence>
     {UI.map(([file, at, volume], i) => (
       <Sequence key={i} from={at} layout="none">
