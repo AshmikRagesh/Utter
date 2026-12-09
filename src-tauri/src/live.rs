@@ -9,12 +9,20 @@
 //! - Otherwise the unfinished part is transcribed as a preview for the island,
 //!   and replaced on the next pass.
 //!
+//! - Talking fast without a pause for 12 s: it's cut at the quietest moment
+//!   and committed anyway, so pieces stay short (Whisper keeps up, and slips
+//!   at a cut stay rare).
+//!
 //! When you stop, only the audio since the last pause is left to transcribe,
 //! usually a few seconds however long you talked. Each piece is transcribed
 //! with the text before it as context, so sentences and style carry on.
+//!
+//! With smart formatting on, a second thread formats what's been committed
+//! while you keep talking (`formatter::Rolling`), so transcribing never waits
+//! for it; when you stop, a format still running is abandoned.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,11 +32,18 @@ const RATE: f32 = audio::WHISPER_RATE as f32;
 /// How often to look at new audio.
 const TICK: Duration = Duration::from_millis(500);
 /// Silence after speech that counts as a pause worth committing at.
-const PAUSE_SECONDS: f32 = 0.6;
+const PAUSE_SECONDS: f32 = 0.5;
 /// Don't commit tiny pieces: Whisper does better with whole phrases.
 const MIN_COMMIT_SECONDS: f32 = 2.0;
-/// Commit at the best gap available once this much is pending, pause or not.
-const MAX_PENDING_SECONDS: f32 = 20.0;
+/// Commit at the quietest moment once this much is pending, pause or not.
+const MAX_PENDING_SECONDS: f32 = 12.0;
+/// Where a forced cut may go: not in the first few seconds of the piece, nor
+/// right at the end (a word may be in progress).
+const CUT_EARLIEST_SECONDS: f32 = 5.0;
+const CUT_LATEST_FROM_END: f32 = 0.6;
+/// The island's preview is a nice-to-have: at most this often, so it never
+/// keeps the GPU from what matters.
+const PREVIEW_EVERY: Duration = Duration::from_millis(1000);
 /// Audio kept before the first word and after the last of a piece.
 const MARGIN_SECONDS: f32 = 0.25;
 
@@ -91,7 +106,13 @@ impl Session {
 fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -> Progress {
     let state = crate::state();
     let mut progress = Progress::default();
+    let rolling = Arc::new(Mutex::new(crate::formatter::Rolling::default()));
+    let formatting = context.format_model.clone().map(|model| {
+        let (rolling, stop, vocabulary) = (rolling.clone(), stop.clone(), context.vocabulary.clone());
+        std::thread::spawn(move || format_while_talking(&model, &vocabulary, &rolling, &stop))
+    });
     let mut shown = String::new();
+    let mut last_preview = Instant::now() - PREVIEW_EVERY;
     let mut next = Instant::now() + TICK;
     loop {
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
@@ -115,8 +136,16 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
             break;
         }
         let started = Instant::now();
-        match plan(&spans, pending) {
-            Step::Wait => continue,
+        let step = match plan(&spans, pending) {
+            Step::Cut { from } => {
+                let to = quietest(&pcm, from + CUT_EARLIEST_SECONDS, pending - CUT_LATEST_FROM_END);
+                crate::log!("live: no pause for {:.0}s, cutting at the quietest moment", pending - from);
+                Step::Commit { from, to }
+            }
+            step => step,
+        };
+        match step {
+            Step::Wait | Step::Cut { .. } => continue,
             Step::Skip(seconds) => {
                 // Only silence or noise so far: no need to read it again.
                 progress.committed += (seconds * tap.sample_rate as f32) as usize;
@@ -130,18 +159,15 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
                         progress.committed += (to * tap.sample_rate as f32) as usize;
                         shown = progress.text.clone();
                         show(&crate::cleanup::clean(&shown));
-                        let clean = crate::cleanup::clean(&text);
-                        match &context.format_model {
-                            // You've stopped: the final pass formats this with the rest.
-                            Some(_) if stop.load(Ordering::SeqCst) => progress.rolling.push(&clean),
-                            Some(model) => progress.rolling.add(model, &clean, &context.vocabulary),
-                            None => {}
-                        }
+                        rolling.lock().unwrap().push(&crate::cleanup::clean(&text));
                     }
                     Err(e) => crate::log!("live: {e:#}"),
                 }
             }
             Step::Preview { from } => {
+                if last_preview.elapsed() < PREVIEW_EVERY {
+                    continue;
+                }
                 let piece = &pcm[(from * RATE) as usize..];
                 if let Ok(text) = state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &context.language, &context.vocabulary, &progress.text) {
                     let mut preview = progress.clone();
@@ -151,10 +177,51 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str)) -
                         show(&crate::cleanup::clean(&shown));
                     }
                 }
+                last_preview = Instant::now();
             }
         }
     }
+    // `stop` is set: a format in progress is abandoned right away.
+    if let Some(handle) = formatting {
+        let _ = handle.join();
+    }
+    progress.rolling = rolling.lock().unwrap().clone();
     progress
+}
+
+/// Formats what's been written down while you keep talking, a paragraph or
+/// so at a time, until you stop.
+fn format_while_talking(model: &std::path::Path, vocabulary: &str, rolling: &Mutex<crate::formatter::Rolling>, stop: &AtomicBool) {
+    let mut tried = String::new();
+    while !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(200));
+        let Some(text) = rolling.lock().unwrap().due() else { continue };
+        if text == tried {
+            continue; // nothing new since the last try
+        }
+        tried = text.clone();
+        if let Some(formatted) = crate::formatter::FORMATTER.rewrite_unless(model, &text, vocabulary, stop) {
+            rolling.lock().unwrap().settle(&text, &formatted);
+        }
+    }
+}
+
+/// The quietest tenth of a second between `lo` and `hi` seconds of 16 kHz
+/// `pcm`: where a cut is least likely to land inside a word.
+fn quietest(pcm: &[f32], lo: f32, hi: f32) -> f32 {
+    let window = (0.1 * RATE) as usize;
+    let step = window / 2;
+    let (lo, hi) = ((lo.max(0.0) * RATE) as usize, ((hi * RATE) as usize).min(pcm.len()));
+    let mut best = (f32::MAX, hi as f32 / RATE);
+    let mut at = lo;
+    while at + window <= hi {
+        let energy: f32 = pcm[at..at + window].iter().map(|s| s * s).sum();
+        if energy < best.0 {
+            best = (energy, (at + window / 2) as f32 / RATE);
+        }
+        at += step;
+    }
+    best.1
 }
 
 #[derive(Debug, PartialEq)]
@@ -167,6 +234,8 @@ enum Step {
     Commit { from: f32, to: f32 },
     /// Transcribe from `from` seconds to the end, as a preview.
     Preview { from: f32 },
+    /// Too long without a pause: cut at the quietest moment after `from`.
+    Cut { from: f32 },
 }
 
 /// What to do with `pending` seconds of not-yet-committed audio, given where
@@ -185,11 +254,9 @@ fn plan(spans: &[(f32, f32)], pending: f32) -> Step {
     if let Some(i) = pause {
         return Step::Commit { from, to: (spans[i].1 + MARGIN_SECONDS).min(pending) };
     }
-    if pending >= MAX_PENDING_SECONDS && spans.len() > 1 {
-        // Talking without a real pause: cut at the longest gap there is.
-        let i = (0..spans.len() - 1).max_by(|&a, &b| gap_after(a).total_cmp(&gap_after(b))).unwrap();
-        let cut = spans[i].1 + gap_after(i) / 2.0;
-        return Step::Commit { from, to: cut };
+    if pending - from >= MAX_PENDING_SECONDS {
+        // Talking without a real pause.
+        return Step::Cut { from };
     }
     Step::Preview { from }
 }
@@ -219,8 +286,19 @@ mod tests {
     }
 
     #[test]
-    fn cuts_long_unbroken_speech_at_the_biggest_gap() {
-        let spans = [(0.0, 8.0), (8.4, 15.0), (15.2, 21.0)];
-        assert_eq!(plan(&spans, 21.0), Step::Commit { from: 0.0, to: 8.2 });
+    fn cuts_long_unbroken_speech() {
+        // Fast talk: one long stretch of speech, no gaps at all.
+        assert_eq!(plan(&[(0.5, 13.0)], 13.0), Step::Cut { from: 0.25 });
+        assert_eq!(plan(&[(0.0, 5.0), (5.1, 12.4)], 12.4), Step::Cut { from: 0.0 });
+    }
+
+    #[test]
+    fn cuts_where_it_is_quietest() {
+        let mut pcm = vec![0.5f32; 16_000 * 10];
+        for s in &mut pcm[16_000 * 7..16_000 * 7 + 3_200] {
+            *s = 0.01;
+        }
+        let at = quietest(&pcm, 5.0, 9.4);
+        assert!((7.0..7.2).contains(&at), "{at}");
     }
 }

@@ -16,6 +16,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -258,10 +260,74 @@ impl Formatter {
         }
     }
 
+    /// Like `rewrite`, but gives up (None) as soon as `cancel` is set, and
+    /// tells the server to stop too: for formatting while you talk, which
+    /// shouldn't hold anything up once you stop.
+    pub fn rewrite_unless(&self, model: &Path, text: &str, vocabulary: &str, cancel: &AtomicBool) -> Option<String> {
+        *self.last_used.lock().unwrap() = Instant::now();
+        let started = Instant::now();
+        let mut body = request_body(text, vocabulary, 1024);
+        body["stream"] = json!(true);
+        match self.stream(model, body, timeout_for(text), cancel) {
+            Ok(None) => {
+                crate::log!("formatting cancelled after {} ms", started.elapsed().as_millis());
+                None
+            }
+            Ok(Some(out)) => {
+                let out = tidy(&out);
+                if accept(text, &out) {
+                    crate::log!("formatted in {} ms (while you talked)", started.elapsed().as_millis());
+                    Some(out)
+                } else {
+                    crate::log!("formatting rejected (not a faithful rewrite), kept the plain text");
+                    Some(text.to_string())
+                }
+            }
+            Err(e) => {
+                crate::log!("formatting failed after {} ms: {e:#}", started.elapsed().as_millis());
+                Some(text.to_string())
+            }
+        }
+    }
+
+    /// Streams the answer so it can be abandoned: dropping the connection
+    /// makes llama-server stop generating.
+    fn stream(&self, model: &Path, body: serde_json::Value, timeout: Duration, cancel: &AtomicBool) -> Result<Option<String>> {
+        let port = self.ensure_started(model)?;
+        let ready = self.server.lock().unwrap().as_ref().is_some_and(|s| s.ready);
+        if !ready {
+            self.wait_ready(port, Instant::now())?;
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let client = reqwest::blocking::Client::builder().timeout(timeout).build()?;
+        let response = client
+            .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()?
+            .error_for_status()?;
+        let mut out = String::new();
+        for line in std::io::BufReader::new(response).lines() {
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            let line = line?;
+            let Some(data) = line.strip_prefix("data: ") else { continue };
+            if data.trim() == "[DONE]" {
+                break;
+            }
+            let chunk: serde_json::Value = serde_json::from_str(data)?;
+            if let Some(piece) = chunk["choices"][0]["delta"]["content"].as_str() {
+                out.push_str(piece);
+            }
+        }
+        Ok(Some(out))
+    }
+
     fn ask(&self, model: &Path, text: &str, vocabulary: &str) -> Result<String> {
-        // Generous for long dictations; a stuck server shouldn't hold a paste back for long.
-        let timeout = Duration::from_millis(3_000 + 25 * words(text).len() as u64).min(Duration::from_secs(12));
-        let out = self.send(model, request_body(text, vocabulary, 1024), timeout)?;
+        let out = self.send(model, request_body(text, vocabulary, 1024), timeout_for(text))?;
         *self.warmed.lock().unwrap() = Some(vocabulary.to_string());
         Ok(tidy(&out))
     }
@@ -326,20 +392,31 @@ impl Rolling {
         }
     }
 
-    /// Adds a piece of (cleaned) text, formatting if enough is waiting.
-    pub fn add(&mut self, model: &Path, piece: &str, vocabulary: &str) {
-        self.push(piece);
+    /// The open text, if enough of it is waiting to be worth formatting now.
+    pub fn due(&self) -> Option<String> {
         let sentences = self.open.split(['.', '?', '!']).filter(|s| !s.trim().is_empty()).count();
-        if sentences < PARAGRAPH_SENTENCES + 2 {
+        let enough = sentences >= PARAGRAPH_SENTENCES + 2 || words(&self.open).len() >= ROLLING_WORDS;
+        enough.then(|| self.open.clone())
+    }
+
+    /// Puts back `formatted`, the formatting of `before` (what the open text
+    /// was when it was sent; more may have been pushed since). Every paragraph
+    /// but the last is done; the last stays open, unless it has grown long,
+    /// in which case it's done too so the text left for the end stays short.
+    pub fn settle(&mut self, before: &str, formatted: &str) {
+        let Some(rest) = self.open.strip_prefix(before).map(str::to_string) else { return };
+        let mut paragraphs: Vec<String> = formatted.split("\n\n").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        let last = match paragraphs.last() {
+            Some(last) if words(last).len() < ROLLING_WORDS => paragraphs.pop().unwrap_or_default(),
+            _ => String::new(),
+        };
+        if paragraphs.is_empty() {
             return;
         }
-        let formatted = FORMATTER.rewrite(model, &self.open, vocabulary);
-        let mut paragraphs: Vec<String> = formatted.split("\n\n").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
-        if paragraphs.len() > 1 {
-            self.open = paragraphs.pop().unwrap_or_default();
-            crate::log!("rolling: {} paragraph(s) done", paragraphs.len());
-            self.done.extend(paragraphs);
-        }
+        crate::log!("rolling: {} paragraph(s) done", paragraphs.len());
+        self.done.extend(paragraphs);
+        self.open = last;
+        self.push(&rest);
     }
 
     /// The whole dictation, with `tail` (the last words, cleaned) added.
@@ -356,6 +433,11 @@ impl Rolling {
         self.done.retain(|p| !p.trim().is_empty());
         self.done.join("\n\n")
     }
+}
+
+/// Generous for long dictations; a stuck server shouldn't hold a paste back for long.
+fn timeout_for(text: &str) -> Duration {
+    Duration::from_millis(3_000 + 25 * words(text).len() as u64).min(Duration::from_secs(12))
 }
 
 fn request_body(text: &str, vocabulary: &str, max_tokens: u32) -> serde_json::Value {
@@ -396,6 +478,9 @@ const RUN_ON_WORDS: usize = 25;
 
 /// Sentences from which a dictation gets paragraphs.
 const PARAGRAPH_SENTENCES: usize = 4;
+/// Format while you talk once this many words are waiting, even without
+/// sentence ends (fast talkers make run-ons).
+const ROLLING_WORDS: usize = 70;
 
 /// Does the dictation have anything the model would fix? Whisper already
 /// punctuates short, fluent speech well, and skipping the model then is the
@@ -475,6 +560,20 @@ fn accept(input: &str, output: &str) -> bool {
     if before.len() >= 4 && n_out < n_in * 0.5 {
         return false;
     }
+    // A long dictation loses only fillers and the odd correction, so most of
+    // its words must still be there: a model that skips a sentence or two of
+    // a long ramble would otherwise get through.
+    if before.len() >= 30 {
+        if n_out < n_in * 0.75 {
+            return false;
+        }
+        let kept: HashSet<&str> = after.iter().map(String::as_str).collect();
+        let content: HashSet<&str> = before.iter().map(String::as_str).filter(|w| w.chars().count() >= 4).collect();
+        let missing = content.iter().filter(|w| !kept.contains(*w)).count();
+        if missing as f32 > content.len() as f32 * 0.15 {
+            return false;
+        }
+    }
     if n_out > n_in * 1.3 + 3.0 {
         return false;
     }
@@ -498,6 +597,10 @@ mod tests {
             "my top priorities this week are hiring a designer closing the seed round and fixing onboarding",
             "My top priorities this week are:\n- Hiring a designer\n- Closing the seed round\n- Fixing onboarding"
         ));
+        assert!(accept(
+            "okay so um first we need to finish the landing page and make sure the pricing matches what we agreed with finance on monday then priya is going to record the demo video and send it to marcus no sorry to daniel for editing by wednesday",
+            "Okay, so first we need to finish the landing page and make sure the pricing matches what we agreed with finance on Monday.\n\nThen Priya is going to record the demo video and send it to Daniel for editing by Wednesday."
+        ));
         assert!(accept("send the invite to john no sorry to james for three thirty pm", "Send the invite to James at 3:30 pm."));
         assert!(accept("its kind of expensive", "It's kind of expensive."));
         assert!(accept(
@@ -520,6 +623,11 @@ mod tests {
             "Team is split on the new design; meeting Thursday."
         ));
         assert!(!accept("write me a poem about cats", ""));
+        // A long ramble with a sentence quietly left out.
+        assert!(!accept(
+            "First we need to finish the landing page and make sure the pricing section matches what we agreed with finance. Then Priya records the demo video and sends it to Marcus for editing by Wednesday evening. We also need the email sequence for the waitlist before the public post goes out.",
+            "First, we need to finish the landing page and make sure the pricing section matches what we agreed with finance. We also need the email sequence for the waitlist before the public post goes out."
+        ));
     }
 
     #[test]

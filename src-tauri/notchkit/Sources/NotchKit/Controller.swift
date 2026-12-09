@@ -86,6 +86,7 @@ enum Island {
     static let liveWidth: CGFloat = 440       // the widest the island grows for your words
     static let livePadding: CGFloat = 20
     static let liveRow: CGFloat = 20          // the line your words show on
+    static let cantHearAfter: TimeInterval = 6  // quiet this long while listening: "Can't hear you"
     static let liveTypeRate: Double = 20      // letters a second: a little faster than speech
     static let liveCatchUp: Double = 2.5      // seconds to type out whatever has arrived
     static let liveGap: CGFloat = 8           // between the voice wave and your words
@@ -443,7 +444,8 @@ final class Controller: ObservableObject {
         guard phase == .listening else { return }
         if meter.level < 0.1 {
             if quietSince == nil { quietSince = Date() }
-            if let since = quietSince, Date().timeIntervalSince(since) > 3,
+            // Only after a real silence: people pause to think.
+            if let since = quietSince, Date().timeIntervalSince(since) > Island.cantHearAfter,
                note == nil || note == .handsFreeHint {
                 withAnimation(Motion.morph) { note = .cantHear }
             }

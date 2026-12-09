@@ -427,6 +427,15 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             };
         }
         log!("ready {} ms after you stopped", stopped.elapsed().as_millis());
+        // Test mode: the text goes into a file next to the audio (a.wav →
+        // a.wav.txt) instead of into your apps and history.
+        if let Some(file) = test_audio() {
+            let out = format!("{}.txt", file.display());
+            let _ = std::fs::write(&out, &text);
+            log!("test: wrote {out}");
+            notch::result("");
+            return;
+        }
         notch::result(&text);
         if !text.is_empty() {
             let entry = Entry {
