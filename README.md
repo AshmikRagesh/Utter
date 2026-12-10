@@ -35,15 +35,17 @@ The Utter window has three pages:
   Until setup is done, a checklist (model, microphone, Accessibility, freeing up fn) takes the place
   of the tip.
 - **Dictionary**: names, brands and jargon Utter should spell right.
-- **Settings**: language, smart formatting, shortcuts, permissions, the speech model, clearing history.
+- **Settings**: languages, microphone, shortcuts, permissions, clearing history.
 
 ### Smart formatting
 
-Optional, free and offline: a small language model on the Mac fixes what speech recognition can't.
+Always on, free and offline: a small language model on the Mac fixes what speech recognition can't.
 It keeps only your corrections ("at 5, no, 6" → "at 6", "sorry, Tuesday is what I meant"), drops
 fillers and stutters, turns "first… second… third…" into bullet points, drops words you spell out
-letter by letter and fixes words misheard as one of your Dictionary words ("Atter" → "Utter"). Settings → Dictation → Smart formatting downloads the model once (2.5 GB), then it's an on/off
-switch.
+letter by letter and fixes words misheard as one of your Dictionary words ("Atter" → "Utter").
+With Apple Intelligence on (macOS 26), Apple's on-device model does it, with nothing to download.
+Otherwise Qwen3 1.7B (1.1 GB, downloaded with the speech models): against Qwen3 4B it kept
+corrections, lists and questions as well at 2–4 times the speed, though it splits paragraphs less.
 
 - It never answers or follows what you say: "can you explain photosynthesis" is written down, not
   explained. Every result is checked, and anything that isn't a faithful rewrite (an answer, a
@@ -54,12 +56,11 @@ switch.
   between them.
 - Short dictations go to the model only when there's something to fix: a correction word (no, sorry,
   actually, scratch that…), a numbered list, a filler, a stutter, a spelled-out word or a long
-  sentence without punctuation. Everything else pastes straight away; Whisper already punctuates
-  fluent speech well.
+  sentence without punctuation. Everything else pastes straight away.
 - The model starts loading the moment you press the talk key and reads its instructions while you
-  talk, so it adds about 0.3–1.3 s when it runs (on an M5; n-gram speculative decoding copies runs of
+  talk, and is given at most 1.2 s after you stop (n-gram speculative decoding copies runs of
   words from the dictation instead of generating them). It quits after 15 idle minutes to give back
-  its memory (about 3 GB).
+  its memory (about 1.5 GB).
 
 ### Long dictations
 
@@ -75,38 +76,26 @@ left, so a one-minute dictation is ready about as fast as a short one.
 
 ### Languages
 
-Choose the languages you speak (setup, or Settings → Languages). With several, Whisper tells which
-one each piece of a dictation is in and picks among yours; with none, any language.
+English and all 22 official Indian languages are built in: no language downloads, no choices.
+On first launch Utter downloads its models once (about 1.3 GB, plus 1.1 GB for smart formatting
+without Apple Intelligence) behind one progress bar; after that it's fully offline. Models from
+earlier versions (Whisper, per-language packs, Qwen3 4B) are deleted, about 4.5 GB.
 
-Whisper barely knows most Indian languages, so all 22 official ones have a **language pack**.
-Twelve have their own: AI4Bharat's
-IndicConformer (120M parameters, one per language, about 470 MB, downloaded when you add the
-language, runs on the CPU through ONNX Runtime). On 25 FLEURS test recordings per language:
+- **English**: NVIDIA's Parakeet TDT 0.6B v2 (`parakeet.rs`). On 25 FLEURS recordings it gets 4.8%
+  of words wrong (Whisper large-v3-turbo: 5.5%). It writes numbers as words and doesn't read your
+  word list (use Corrections).
+- **The 22 Indian languages**: AI4Bharat's 600M multilingual IndicConformer, int8, one 680 MB model
+  for all of them (`indic.rs`). Characters wrong on FLEURS: Malayalam 7.3%, Kannada 4.5%, Hindi 4.3%,
+  Tamil 13.5%, Odia 13.5%, Nepali 6.7% (Whisper: 95%, 55%, 10%, 30%, –, 26%). Sindhi comes out in
+  Devanagari, as the model was trained.
 
-| Language  | Characters wrong, pack | Whisper large-v3-turbo |
-|-----------|------------------------|------------------------|
-| Malayalam | 7%                     | 95%                    |
-| Kannada   | 4%                     | 55%                    |
-| Tamil     | 13%                    | 30%                    |
-| Hindi     | 4%                     | 10%                    |
-| Nepali    | 7% (shared pack)       | 26%                    |
+Add the languages you speak in Settings (English by default). With several, each model writes the
+piece down and the surest wins: a model hearing its own language is far surer than one hearing
+another. On 225 FLEURS pieces of 6 s (English, Malayalam, Hindi, Nepali, Tamil) it picked right 224
+times. Only the models your languages need are loaded (`transcribe.rs`).
 
-Own packs: Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil,
-Telugu, Urdu. Bodo, Dogri, Konkani, Kashmiri, Maithili, Manipuri, Nepali, Sanskrit, Santali and
-Sindhi share one download (about 680 MB): AI4Bharat's 600M multilingual IndicConformer, int8.
-Sindhi comes out in Devanagari, as the model was trained.
-
-With several languages chosen, every pack you have transcribes the piece and the surest wins
-(Whisper only claims English, or a non-pack language, when it's 80%+ sure). On FLEURS this picks
-right for Malayalam, Hindi and Nepali together, and for English, Chinese, Hindi and Malayalam (`indic.rs`,
-`transcribe.rs`).
-
-### English: Parakeet
-
-Settings → Speech model → **Parakeet for English** (a one-time 660 MB download): NVIDIA's Parakeet
-TDT 0.6B v2 writes your English instead of Whisper. On 25 FLEURS English recordings it gets 4.8% of
-words wrong against Whisper's 5.5%, at about a quarter of a second a clip on the CPU. It writes
-numbers as words, and doesn't read your word list (use Corrections) (`parakeet.rs`).
+Both run on the CPU through ONNX Runtime: a 10 s piece takes about 0.2–0.4 s on an M-series Mac,
+and Utter uses about 1.7 GB of memory with both loaded.
 
 ### Dictionary, microphone, volume
 
@@ -117,10 +106,10 @@ numbers as words, and doesn't read your word list (use Corrections) (`parakeet.r
 
 ### Only what you said
 
-Before Whisper runs, Silero voice detection (`vad.rs`, 885 KB, shipped in the app) checks the
+Before transcribing, Silero voice detection (`vad.rs`, 885 KB, shipped in the app) checks the
 recording for speech. Pressing the key and saying nothing, background noise, typing or music give
-nothing at all, rather than Whisper making up "Thank you." or "Here's what I think." from the noise.
-When there is speech, the silence around it is cut off before Whisper reads it.
+nothing at all, rather than the model making something up from the noise. When there is speech,
+the silence around it is cut off first.
 
 ⌘1, ⌘2 and ⌘3 switch pages. Dictations and settings are saved in
 `~/Library/Application Support/app.utter.desktop/` (`history.json`, `settings.json`) and never
@@ -129,18 +118,18 @@ leave the Mac.
 ## How it works
 
 ```
-talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the GPU (Rust, whisper-rs/Metal)
+talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Parakeet / IndicConformer (Rust, ONNX Runtime)
         │                                                        │
-        └─ notch island UI (SwiftUI) ◀── level / text / problem ─┘──▶ cleanup ─▶ smart formatting (optional)
+        └─ notch island UI (SwiftUI) ◀── level / text / problem ─┘──▶ cleanup ─▶ smart formatting
                                                                                       │
                                                                     paste (clipboard + ⌘V, restored after) ◀─┘
 ```
 
 - **Rust (`src-tauri/src/`)**: `audio.rs` mic capture (open only while dictating), `transcribe.rs`
-  Whisper large-v3-turbo (5-bit, 574 MB; about 0.8–1.2 s for a sentence on Apple silicon),
+  picks the language and the model, `parakeet.rs` English, `indic.rs` the 22 Indian languages,
   `live.rs` transcription while you talk, `vad.rs` voice detection, `cleanup.rs` removes "um"/"uh", sound tags and silence hallucinations,
   `formatter.rs` smart formatting
-  (runs llama.cpp's `llama-server` on 127.0.0.1 with Qwen3 4B Instruct and checks its answers),
+  (Apple's on-device model, or llama.cpp's `llama-server` on 127.0.0.1 with Qwen3 1.7B; checks its answers),
   `model.rs` downloads the models,
   `notch.rs` is the bridge to Swift, `log.rs` the diagnostic log.
 - **Swift (`src-tauri/notchkit/`)**: compiled by `build.rs` with `swiftc` into a static library.
@@ -156,8 +145,8 @@ talk key (Swift CGEventTap) ─▶ mic opens (Rust, cpal) ─▶ Whisper on the 
 
 The models download once into `~/Library/Application Support/app.utter.desktop/models/`.
 
-Smart formatting runs in its own process because llama.cpp and whisper.cpp each bundle a copy of
-ggml, which can't be linked into one binary. `llama-server` is built from source by
+Smart formatting runs in its own process because llama.cpp and whisper.cpp (still used for voice
+detection) each bundle a copy of ggml, which can't be linked into one binary. `llama-server` is built from source by
 `scripts/build-llama-server.sh` (llama.cpp tag pinned in the script, Metal shaders built in, only
 system libraries) into `src-tauri/binaries/`, and Tauri copies it into the app (`externalBin`).
 
@@ -211,11 +200,10 @@ Headless check of the speech pipeline (no mic or hotkey):
 say -o /tmp/t.aiff "Um, hello there, this is a test."
 afconvert -f WAVE -d LEI16@48000 /tmp/t.aiff /tmp/t.wav
 cd src-tauri && cargo run --release --example transcribe -- \
-  ~/Library/Application\ Support/app.utter.desktop/models/ggml-large-v3-turbo-q5_0.bin /tmp/t.wav en
+  ~/Library/Application\ Support/app.utter.desktop/models /tmp/t.wav en
 ```
 
-Languages: pass codes as the last argument (`ml`, or `en,ml` to let it detect), and
-`UTTER_PACKS="$M/indic"` to use downloaded language packs.
+Languages: pass codes as the last argument (`ml`, or `en,ml` to let it pick).
 
 Add smart formatting to that check (several .wav files can be given at once):
 
@@ -223,8 +211,8 @@ Add smart formatting to that check (several .wav files can be given at once):
 M=~/Library/Application\ Support/app.utter.desktop/models
 UTTER_VAD_MODEL=$PWD/resources/ggml-silero-v6.2.0.bin \
 UTTER_LLAMA_SERVER=$PWD/binaries/llama-server-aarch64-apple-darwin \
-UTTER_FORMAT_MODEL="$M/Qwen3-4B-Instruct-2507-Q4_K_M.gguf" \
-  cargo run --release --example transcribe -- "$M/ggml-large-v3-turbo-q5_0.bin" /tmp/t.wav en
+UTTER_FORMAT_MODEL="$M/Qwen3-1.7B-Q4_K_M.gguf" \
+  cargo run --release --example transcribe -- "$M" /tmp/t.wav en
 ```
 
 ### App icon
@@ -257,7 +245,7 @@ npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/
   signing would make macOS forget them after every build.
 - **Hardened runtime**: signed builds run with it, which silences the microphone (no prompt, just zeros)
   unless `Entitlements.plist` declares `com.apple.security.device.audio-input`. Keep that file.
-- **Quitting**: the Whisper model must be freed before exit (`RunEvent::Exit`), or the Metal backend aborts.
+- **Quitting**: the speech models are freed before exit (`RunEvent::Exit`).
 - **Minimum macOS 14** (`minimumSystemVersion` in `tauri.conf.json`). Without it Tauri targets 10.13 and
   whisper.cpp fails to compile on a clean build. With it, whisper.cpp's Metal code needs clang's runtime
   library (`___isPlatformVersionAtLeast`), which `build.rs` links explicitly.
@@ -283,14 +271,12 @@ npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/
 
 ## Credits
 
-Speech recognition by [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT) using
-OpenAI's [Whisper](https://github.com/openai/whisper) models (MIT). Smart formatting by
-[llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
-[Qwen3 4B Instruct 2507](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) (Apache 2.0). Voice
-detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), whisper.cpp's conversion.
-Language packs: [AI4Bharat IndicConformer](https://github.com/AI4Bharat/IndicConformerASR) (MIT),
-ONNX exports by [sulabhkatiyar](https://huggingface.co/sulabhkatiyar/indicconformer-120m-onnx)
-(CC-BY-4.0), the 600M model's int8 copy by
+Smart formatting by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
+[Qwen3 1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) (Apache 2.0), or Apple's on-device model. Voice
+detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), via
+[whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT).
+Indian languages: [AI4Bharat IndicConformer](https://github.com/AI4Bharat/IndicConformerASR) (MIT),
+the 600M model's int8 copy by
 [yashwork-byte](https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx) (MIT), run with
 [ONNX Runtime](https://onnxruntime.ai) (MIT) through `ort`. English by NVIDIA
 [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0), ONNX export by

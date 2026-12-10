@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
-import { LanguagePicker, PackRows, type PackDownloads } from "./Languages";
+import { LanguagePicker } from "./Languages";
 import {
   fnConflict,
   handsFreeLabel,
   keyLabel,
-  FORMAT_MODEL_GB,
-  MODEL_MB,
-  PARAKEET_MB,
   sameShortcut,
   type Recorded,
   type Shortcut,
@@ -20,37 +17,25 @@ import {
   HandsFreeIcon,
   CheckIcon,
   ChevronDownIcon,
-  ChipIcon,
   GlobeIcon,
   HistoryIcon,
   KeyboardIcon,
   MicIcon,
   VolumeIcon,
-  WandIcon,
 } from "./icons";
 
 type Props = {
   status: Status;
   count: number;
-  download: number | null;
-  onDownload: () => void;
-  formatDownload: number | null;
-  onFormatDownload: () => void;
-  parakeetDownload: number | null;
-  onParakeetDownload: () => void;
-  onParakeet: (on: boolean) => void;
-  onFormatting: (on: boolean) => void;
   onMicrophone: (microphone: string) => void;
   onDuck: (on: boolean) => void;
   onLanguages: (codes: string[]) => void;
-  packDownloads: PackDownloads;
-  onPackDownload: (code: string) => void;
   onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
 };
 
 export function Settings(props: Props) {
-  const { status, count, download, onDownload, onLanguages, onShortcuts, onClear } = props;
+  const { status, count, onLanguages, onShortcuts, onClear } = props;
   const [confirming, setConfirming] = useState(false);
   const mic = status.microphone;
   const key = keyLabel(status);
@@ -65,14 +50,10 @@ export function Settings(props: Props) {
         <Row
           Icon={GlobeIcon}
           title="Languages"
-          body="Utter works out which one you're speaking. Add the ones you use so it never mixes them up."
+          body="English and all 22 Indian languages are built in. Add the ones you speak, and Utter tells them apart as you talk."
         >
           <LanguagePicker value={status.languages} onChange={onLanguages} />
         </Row>
-        <PackRows status={status} downloads={props.packDownloads} onDownload={props.onPackDownload} />
-        {status.format_available && (
-          <FormattingRow status={status} download={props.formatDownload} onDownload={props.onFormatDownload} onChange={props.onFormatting} />
-        )}
         <Row
           Icon={MicIcon}
           title="Microphone"
@@ -104,53 +85,6 @@ export function Settings(props: Props) {
             <button className="btn primary" onClick={() => call("open_accessibility_settings")}>
               Open Settings
             </button>
-          )}
-        </Row>
-      </Group>
-
-      <Group title="Speech model">
-        <Row
-          Icon={ChipIcon}
-          title={status.model_name || "Whisper large-v3-turbo"}
-          body={`${MODEL_MB} MB. Runs on this Mac's GPU and works offline.`}
-        >
-          {download !== null ? (
-            <div className="progress">
-              <div className="progress-track">
-                <span style={{ width: `${download * 100}%` }} />
-              </div>
-              <span className="progress-pct">{Math.round(download * 100)}%</span>
-            </div>
-          ) : !status.model_downloaded ? (
-            <button className="btn primary" onClick={onDownload}>
-              Download
-            </button>
-          ) : status.model_ready ? (
-            <span className="granted">
-              <CheckIcon size={14} strokeWidth={2.5} />
-              Ready
-            </span>
-          ) : (
-            <span className="muted">Loading…</span>
-          )}
-        </Row>
-        <Row
-          Icon={ChipIcon}
-          title="Parakeet for English"
-          body={
-            status.parakeet_downloaded
-              ? "Nvidia's English model writes your English: more accurate than Whisper and about twice as fast. It doesn't read your word list, so add Corrections for names it gets wrong."
-              : `Nvidia's English model: more accurate than Whisper for English and about twice as fast. A one-time ${PARAKEET_MB} MB download that runs on this Mac.`
-          }
-        >
-          {props.parakeetDownload !== null ? (
-            <Progress value={props.parakeetDownload} />
-          ) : !status.parakeet_downloaded ? (
-            <button className="btn primary" onClick={props.onParakeetDownload}>
-              Download
-            </button>
-          ) : (
-            <Switch label="Parakeet for English" on={status.parakeet} onChange={props.onParakeet} />
           )}
         </Row>
       </Group>
@@ -222,42 +156,6 @@ function MicrophonePicker({ status, onChange }: { status: Status; onChange: (mic
   );
 }
 
-/** Smart formatting: download its model once, then switch it on or off. */
-function FormattingRow(props: {
-  status: Status;
-  download: number | null;
-  onDownload: () => void;
-  onChange: (on: boolean) => void;
-}) {
-  const { status, download, onDownload, onChange } = props;
-  const body = status.format_downloaded
-    ? "Adds punctuation, keeps only your corrections (“5, no, 6” → “6”) and turns spoken lists into bullet points. Runs on this Mac."
-    : `Adds punctuation, keeps only your corrections and turns spoken lists into bullet points. A one-time ${FORMAT_MODEL_GB} GB download that runs on this Mac.`;
-  return (
-    <Row Icon={WandIcon} title="Smart formatting" body={body}>
-      {download !== null ? (
-        <Progress value={download} />
-      ) : !status.format_downloaded ? (
-        <button className="btn primary" onClick={onDownload}>
-          Download
-        </button>
-      ) : (
-        <Switch label="Smart formatting" on={status.formatting} onChange={onChange} />
-      )}
-    </Row>
-  );
-}
-
-function Progress({ value }: { value: number }) {
-  return (
-    <div className="progress" role="progressbar" aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
-      <div className="progress-track">
-        <span style={{ width: `${value * 100}%` }} />
-      </div>
-      <span className="progress-pct">{Math.round(value * 100)}%</span>
-    </div>
-  );
-}
 
 function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (

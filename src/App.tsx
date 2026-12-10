@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, on } from "./api";
-import { fnConflict, languageName, setupNeeded, type Entry, type Shortcuts, type Status, type Replacement } from "./model";
-import type { PackDownloads } from "./Languages";
+import { fnConflict, setupNeeded, type Entry, type Shortcuts, type Status, type Replacement } from "./model";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
@@ -31,9 +30,6 @@ export default function App() {
   const [history, setHistory] = useState<Entry[]>([]);
   const [page, setPage] = useState<Page>("home");
   const [download, setDownload] = useState<number | null>(null);
-  const [formatDownload, setFormatDownload] = useState<number | null>(null);
-  const [parakeetDownload, setParakeetDownload] = useState<number | null>(null);
-  const [packDownloads, setPackDownloads] = useState<PackDownloads>({});
   const [toast, setToast] = useState<Toast | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const pendingDeletes = useRef(new Map<number, number>());
@@ -62,18 +58,19 @@ export default function App() {
     refresh();
     const unlisten = [
       on<Entry>("transcript", (entry) => setHistory((h) => [entry, ...h])),
-      on<{ downloaded: number; total: number }>("download-progress", (p) =>
-        setDownload(p.total ? p.downloaded / p.total : 0),
-      ),
-      on<{ downloaded: number; total: number }>("format-download-progress", (p) =>
-        setFormatDownload(p.total ? p.downloaded / p.total : 0),
-      ),
-      on<{ downloaded: number; total: number }>("parakeet-download-progress", (p) =>
-        setParakeetDownload(p.total ? p.downloaded / p.total : 0),
-      ),
-      on<{ language: string; downloaded: number; total: number }>("pack-download-progress", (p) =>
-        setPackDownloads((d) => (p.language in d ? { ...d, [p.language]: p.total ? p.downloaded / p.total : 0 } : d)),
-      ),
+      // Utter downloads its models on its own at first launch.
+      on<{ downloaded: number; total: number }>("download-progress", (p) => {
+        if (p.total && p.downloaded >= p.total) {
+          setDownload(null);
+          refresh();
+        } else {
+          setDownload(p.total ? p.downloaded / p.total : 0);
+        }
+      }),
+      on<string>("download-failed", () => {
+        setDownload(null);
+        refresh();
+      }),
       on<string>("app-error", (text) => showToast({ text, tone: "error" })),
       on("model-ready", () => refresh()),
     ];
@@ -119,54 +116,6 @@ export default function App() {
     }
   };
 
-  const startParakeetDownload = async () => {
-    setParakeetDownload(0);
-    try {
-      await call("download_parakeet");
-      showToast({ text: "Parakeet now writes your English" });
-    } catch (e) {
-      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
-    } finally {
-      setParakeetDownload(null);
-      refresh();
-    }
-  };
-
-  const setParakeet = (on: boolean) => {
-    setStatus((s) => s && { ...s, parakeet: on });
-    call("set_parakeet", { on });
-  };
-
-  const startFormatDownload = async () => {
-    setFormatDownload(0);
-    try {
-      await call("download_format_model");
-      showToast({ text: "Smart formatting is on" });
-    } catch (e) {
-      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
-    } finally {
-      setFormatDownload(null);
-      refresh();
-    }
-  };
-
-  const startPackDownload = async (language: string) => {
-    setPackDownloads((d) => ({ ...d, [language]: 0 }));
-    try {
-      await call("download_pack", { language });
-      showToast({ text: `${languageName(language)} is ready` });
-    } catch (e) {
-      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
-    } finally {
-      setPackDownloads(({ [language]: _, ...rest }) => rest);
-      refresh();
-    }
-  };
-
-  const setFormatting = (on: boolean) => {
-    setStatus((s) => s && { ...s, formatting: on });
-    call("set_formatting", { on });
-  };
 
   const unhide = (atMs: number) =>
     setHidden((h) => {
@@ -281,8 +230,6 @@ export default function App() {
                   download={download}
                   onDownload={startDownload}
                   onLanguages={setLanguages}
-                  packDownloads={packDownloads}
-                  onPackDownload={startPackDownload}
                   onRemove={remove}
                 />
               )}
@@ -298,17 +245,7 @@ export default function App() {
                   onMicrophone={setMicrophone}
                   onDuck={setDuck}
                   count={visible.length}
-                  download={download}
-                  onDownload={startDownload}
-                  formatDownload={formatDownload}
-                  parakeetDownload={parakeetDownload}
-                  onParakeetDownload={startParakeetDownload}
-                  onParakeet={setParakeet}
-                  onFormatDownload={startFormatDownload}
-                  onFormatting={setFormatting}
                   onLanguages={setLanguages}
-                  packDownloads={packDownloads}
-                  onPackDownload={startPackDownload}
                   onShortcuts={setShortcuts}
                   onClear={clearHistory}
                 />
@@ -342,7 +279,7 @@ function StatusCard({ status }: { status: Status }) {
   if (!setupNeeded(status) && !loading) return null;
   const [tone, title, hint] = setupNeeded(status)
     ? ["warn", "Finish setting up", "A few quick steps on Home."]
-    : ["loading", "Getting ready…", "Loading the speech model."];
+    : ["loading", "Getting ready…", "Loading the speech models."];
   return (
     <div className={`status status-${tone}`} role="status" aria-live="polite">
       <div className="status-top">

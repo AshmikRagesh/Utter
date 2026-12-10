@@ -10,7 +10,7 @@ use anyhow::{anyhow, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-/// Whisper expects 16 kHz mono audio.
+/// the speech model expects 16 kHz mono audio.
 pub const WHISPER_RATE: u32 = 16_000;
 
 pub struct Captured {
@@ -281,7 +281,7 @@ pub fn resample_to_16k(samples: &[f32], from_rate: u32) -> Vec<f32> {
         .collect()
 }
 
-/// Whisper needs at least one second of audio; pad short clips with silence.
+/// the speech model needs at least one second of audio; pad short clips with silence.
 pub fn pad_for_whisper(mut samples: Vec<f32>) -> Vec<f32> {
     let min = (WHISPER_RATE as f32 * 1.1) as usize;
     if samples.len() < min {

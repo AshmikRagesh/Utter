@@ -10,7 +10,7 @@
 //!   and replaced on the next pass.
 //!
 //! - Talking fast without a pause for 12 s: it's cut at the quietest moment
-//!   and committed anyway, so pieces stay short (Whisper keeps up, and slips
+//!   and committed anyway, so pieces stay short (the speech model keeps up, and slips
 //!   at a cut stay rare).
 //!
 //! When you stop, only the audio since the last pause is left to transcribe,
@@ -33,7 +33,7 @@ const RATE: f32 = audio::WHISPER_RATE as f32;
 const TICK: Duration = Duration::from_millis(250);
 /// Silence after speech that counts as a pause worth committing at.
 const PAUSE_SECONDS: f32 = 0.5;
-/// Don't commit tiny pieces: Whisper does better with whole phrases.
+/// Don't commit tiny pieces: the speech model does better with whole phrases.
 const MIN_COMMIT_SECONDS: f32 = 2.0;
 /// Commit at the quietest moment once this much is pending, pause or not.
 const MAX_PENDING_SECONDS: f32 = 12.0;
@@ -44,7 +44,7 @@ const CUT_LATEST_FROM_END: f32 = 0.6;
 /// The island's preview is a nice-to-have: at most this often, so it never
 /// keeps the GPU from what matters.
 const PREVIEW_EVERY: Duration = Duration::from_millis(500);
-/// Audio needed before the first language check: on less, Whisper guesses
+/// Audio needed before the first language check: on less, the speech model guesses
 /// wildly (a second of English heard as Malayalam).
 const FIRST_GUESS_SECONDS: f32 = 1.5;
 /// Audio kept before the first word and after the last of a piece.
@@ -53,7 +53,7 @@ const MARGIN_SECONDS: f32 = 0.25;
 /// What has been written down for good so far.
 #[derive(Default, Clone)]
 pub struct Progress {
-    /// Raw Whisper text of the committed pieces, in order.
+    /// Raw the speech model text of the committed pieces, in order.
     pub text: String,
     /// Where the committed audio ends, in samples at the mic's own rate.
     pub committed: usize,
@@ -107,7 +107,7 @@ impl Session {
         Self { stop, handle }
     }
 
-    /// Stops after the piece in progress (at most one Whisper run) and returns
+    /// Stops after the piece in progress (at most one the speech model run) and returns
     /// what was committed.
     pub fn finish(self) -> Progress {
         self.stop.store(true, Ordering::SeqCst);

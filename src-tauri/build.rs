@@ -58,6 +58,8 @@ fn build_notchkit() {
     for framework in ["AppKit", "SwiftUI", "AVFoundation", "ApplicationServices", "CoreGraphics", "Combine", "Carbon", "CoreAudio", "AudioToolbox"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // Only on macOS 26 and later; weak, so Utter still opens on 14 and 15.
+    println!("cargo:rustc-link-arg=-Wl,-weak_framework,FoundationModels");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
 
     // whisper.cpp's Metal code checks the macOS version at runtime

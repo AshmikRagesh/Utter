@@ -1,5 +1,8 @@
 //! Headless check of the speech pipeline (no mic, no hotkey):
-//!   cargo run --release --example transcribe -- <model.bin> <audio.wav>... [language]
+//!   cargo run --release --example transcribe -- <models folder> <audio.wav>... [languages]
+//!
+//! The models folder holds parakeet/ and indic-22/, as the app downloads them
+//! (~/Library/Application Support/app.utter.desktop/models).
 //!
 //! With UTTER_VAD_MODEL (src-tauri/resources/ggml-silero-*.bin) set, voice
 //! detection runs first, as in the app.
@@ -26,22 +29,18 @@ fn read_wav(wav: &str) -> (Vec<f32>, u32) {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let model = args.next().expect("model path");
+    let models = std::path::PathBuf::from(args.next().expect("models folder"));
     let (wavs, rest): (Vec<String>, Vec<String>) = args.partition(|a| a.ends_with(".wav"));
-    // Comma-separated codes, like "en,ml"; none for any language.
+    // Comma-separated codes, like "en,ml"; none for English.
     let languages: Vec<String> = rest.into_iter().next().unwrap_or_default().split(',').filter(|c| !c.is_empty() && *c != "auto").map(String::from).collect();
     let format_model = std::env::var_os("UTTER_FORMAT_MODEL").map(std::path::PathBuf::from);
     let formatter = &utter_lib::formatter::FORMATTER;
 
-    if let Some(dir) = std::env::var_os("UTTER_PARAKEET") {
-        utter_lib::parakeet::PARAKEET.setup(dir.into());
-    }
-    if let Some(dir) = std::env::var_os("UTTER_PACKS") {
-        utter_lib::indic::PACKS.setup(dir.into());
-    }
+    utter_lib::parakeet::PARAKEET.setup(models.join("parakeet"));
+    utter_lib::indic::INDIC.setup(models.join("indic-22"));
     let engine = utter_lib::transcribe::Engine::default();
     let t = Instant::now();
-    engine.load(Path::new(&model)).expect("load model");
+    engine.load(&languages).expect("load models");
     println!("load:    {} ms", t.elapsed().as_millis());
     if let Some(m) = &format_model {
         formatter.prepare(m.clone(), String::new());
@@ -65,8 +64,9 @@ fn main() {
         }
         let pcm = utter_lib::audio::pad_for_whisper(pcm);
         let t = Instant::now();
-        let raw = engine.transcribe(&pcm, &languages, "", "").expect("transcribe").text;
-        println!("\n{wav}: {:.1}s audio, whisper {} ms", mono.len() as f32 / rate as f32, t.elapsed().as_millis());
+        let heard = engine.transcribe(&pcm, &languages, "", "").expect("transcribe");
+        let raw = heard.text;
+        println!("\n{wav}: {:.1}s audio, {} in {} ms", mono.len() as f32 / rate as f32, heard.language, t.elapsed().as_millis());
         println!("raw:     {raw}");
         let clean = utter_lib::cleanup::clean(&raw);
         println!("clean:   {clean}");

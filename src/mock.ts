@@ -38,25 +38,18 @@ let status: Status = {
   model_downloaded: !params.has("setup"),
   model_ready: !params.has("setup"),
   model_loading: false,
-  model_name: "Whisper large-v3-turbo",
   history: sampleHistory(),
-  languages: params.has("empty") || params.has("setup") ? [] : ["en", "ml"],
-  packs: [] as string[],
+  languages: params.has("empty") || params.has("setup") ? ["en"] : ["en", "ml"],
   vocabulary: "Utter, Figma, Priya, Tauri",
   accessibility: !params.has("setup"),
   microphone: params.has("setup") ? "not_asked" : "allowed",
   user_name: "Alex",
   shortcuts: DEFAULT_SHORTCUTS,
   fn_usage: params.has("setup") || params.has("fn") ? -1 : 0,
-  format_available: true,
-  format_downloaded: !params.has("setup") && !params.has("noformat"),
-  formatting: true,
   replacements: [{ from: "kubernetis", to: "Kubernetes" }],
   mic_choice: "built-in",
   microphones: ["MacBook Air Microphone", "AirPods Pro"],
   duck: true,
-  parakeet_downloaded: false,
-  parakeet: true,
 };
 
 let stopRecording: ((v: null) => void) | undefined;
@@ -77,15 +70,6 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
   switch (command) {
     case "get_status":
       return { ...status, history: [...status.history] };
-    case "download_pack": {
-      const language = String(args?.language);
-      for (let i = 1; i <= 20; i++) {
-        await new Promise((r) => setTimeout(r, 120));
-        emit("pack-download-progress", { language, downloaded: i * 5, total: 100 });
-      }
-      status = { ...status, packs: [...status.packs, language] };
-      return;
-    }
     case "set_languages":
       status = { ...status, languages: args?.languages as string[] };
       return;
@@ -128,7 +112,7 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       status = { ...status, accessibility: true };
       return;
     case "download_model": {
-      const total = 574e6;
+      const total = 1.4e9;
       for (let done = 0; done <= total; done += total / 40) {
         emit("download-progress", { downloaded: done, total });
         await new Promise((r) => setTimeout(r, 60));
@@ -137,32 +121,14 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       emit("model-ready", true);
       return;
     }
-    case "download_format_model": {
-      const total = 2.5e9;
-      for (let done = 0; done <= total; done += total / 40) {
-        emit("format-download-progress", { downloaded: done, total });
-        await new Promise((r) => setTimeout(r, 60));
-      }
-      status = { ...status, format_downloaded: true };
-      return;
-    }
     case "set_replacements":
       status = { ...status, replacements: args?.replacements as Status["replacements"] };
       return;
     case "set_microphone":
       status = { ...status, mic_choice: String(args?.microphone) };
       return;
-    case "set_parakeet":
-      status = { ...status, parakeet: args?.on as boolean };
-      return;
-    case "download_parakeet":
-      status = { ...status, parakeet_downloaded: true };
-      return;
     case "set_duck":
       status = { ...status, duck: args?.on as boolean };
-      return;
-    case "set_formatting":
-      status = { ...status, formatting: args?.on as boolean };
       return;
   }
 }

@@ -14,12 +14,9 @@ export type Status = {
   model_downloaded: boolean;
   model_ready: boolean;
   model_loading: boolean;
-  model_name: string;
   history: Entry[];
-  /** Whisper codes of the languages you speak; empty: any, detected each time. */
+  /** Codes of the languages you speak (English and the 22 Indian ones); never empty. */
   languages: string[];
-  /** Languages whose pack is downloaded. */
-  packs: string[];
   vocabulary: string;
   accessibility: boolean;
   microphone: "not_asked" | "denied" | "allowed";
@@ -27,11 +24,6 @@ export type Status = {
   shortcuts: Shortcuts;
   /** macOS's own "Press 🌐 key to" setting: 0 do nothing, 1 input source, 2 emoji, 3 dictation, -1 default. */
   fn_usage: number;
-  /** This build can run smart formatting (llama-server is in the app). */
-  format_available: boolean;
-  format_downloaded: boolean;
-  /** Smart formatting is switched on (it runs once its model is downloaded). */
-  formatting: boolean;
   /** Dictionary corrections: when Utter writes `from`, it writes `to`. */
   replacements: Replacement[];
   /** The microphone to record from: "built-in", "system" or a mic's name. */
@@ -40,13 +32,7 @@ export type Status = {
   microphones: string[];
   /** Lower other sound while you talk. */
   duck: boolean;
-  /** Parakeet (English) is downloaded, and switched on. */
-  parakeet_downloaded: boolean;
-  parakeet: boolean;
 };
-
-/** Parakeet TDT 0.6B v2, int8: Nvidia's English model. */
-export const PARAKEET_MB = 660;
 
 export type Replacement = { from: string; to: string };
 
@@ -117,92 +103,44 @@ export function fnConflict(status: Status): string | null {
 export function setupNeeded(status: Status): boolean {
   return (
     !status.model_downloaded ||
-    status.languages.length === 0 ||
-    missingPacks(status).length > 0 ||
     !status.accessibility ||
     status.microphone !== "allowed" ||
     fnConflict(status) !== null
   );
 }
 
-export const MODEL_MB = 574;
-/** The smart formatting model (Qwen3 4B Instruct, 4-bit). */
-export const FORMAT_MODEL_GB = 2.5;
-
 /** Typing speed used for "time saved": a typical adult types about 40 words a minute. */
 export const TYPING_WPM = 40;
-
-/** Indian languages with a pack: AI4Bharat's IndicConformer, far more
- *  accurate for them than Whisper (Malayalam: 7% of characters wrong vs 95%). */
-/** Languages that share one multilingual pack (one download for all). */
-export const SHARED_LANGUAGES = ["brx", "doi", "kok", "ks", "mai", "mni", "ne", "sa", "sat", "sd"];
-export const PACK_LANGUAGES = ["as", "bn", "gu", "hi", "kn", "ml", "mr", "or", "pa", "ta", "te", "ur", ...SHARED_LANGUAGES];
-export const PACK_MB = 470;
-export const SHARED_PACK_MB = 680;
-
-export function isShared(code: string): boolean {
-  return SHARED_LANGUAGES.includes(code);
-}
-
-/** Download size of `code`'s pack, in MB. */
-export function packMB(code: string): number {
-  return isShared(code) ? SHARED_PACK_MB : PACK_MB;
-}
-
-/** Languages you speak that have a pack you haven't downloaded. */
-export function missingPacks(status: Status): string[] {
-  return status.languages.filter((c) => PACK_LANGUAGES.includes(c) && !status.packs.includes(c));
-}
 
 export function languageName(code: string): string {
   return LANGUAGES.find(([c]) => c === code)?.[1] ?? code;
 }
 
-/** The languages you can pick, by Whisper's codes. */
+/** The languages Utter writes: English and the 22 official Indian languages. */
 export const LANGUAGES: [string, string][] = [
   ["en", "English"],
-  ["ar", "Arabic"],
   ["as", "Assamese"],
   ["bn", "Bengali"],
   ["brx", "Bodo"],
-  ["zh", "Chinese"],
   ["doi", "Dogri"],
-  ["nl", "Dutch"],
-  ["fr", "French"],
-  ["de", "German"],
   ["gu", "Gujarati"],
   ["hi", "Hindi"],
-  ["id", "Indonesian"],
-  ["it", "Italian"],
-  ["ja", "Japanese"],
   ["kn", "Kannada"],
   ["ks", "Kashmiri"],
   ["kok", "Konkani"],
-  ["ko", "Korean"],
   ["mai", "Maithili"],
   ["ml", "Malayalam"],
   ["mni", "Manipuri"],
   ["mr", "Marathi"],
   ["ne", "Nepali"],
   ["or", "Odia"],
-  ["fa", "Persian"],
-  ["pl", "Polish"],
-  ["pt", "Portuguese"],
   ["pa", "Punjabi"],
-  ["ru", "Russian"],
   ["sa", "Sanskrit"],
   ["sat", "Santali"],
   ["sd", "Sindhi"],
-  ["si", "Sinhala"],
-  ["es", "Spanish"],
-  ["sv", "Swedish"],
   ["ta", "Tamil"],
   ["te", "Telugu"],
-  ["th", "Thai"],
-  ["tr", "Turkish"],
-  ["uk", "Ukrainian"],
   ["ur", "Urdu"],
-  ["vi", "Vietnamese"],
 ];
 
 export function wordCount(text: string): number {

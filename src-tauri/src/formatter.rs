@@ -1,13 +1,15 @@
-//! Smart formatting: a small language model on this Mac rewrites each
-//! dictation as clean written text (punctuation, self-corrections, lists),
-//! after Whisper and the rule-based tidy-up in cleanup.rs.
+//! Smart formatting, always on: a small language model on this Mac rewrites
+//! each dictation as clean written text (punctuation, self-corrections,
+//! lists), after the rule-based tidy-up in cleanup.rs.
 //!
-//! The model is Qwen3 4B Instruct, run by llama.cpp's `llama-server`, which
-//! ships inside Utter.app (built by scripts/build-llama-server.sh). It runs as
-//! its own process because llama.cpp and whisper.cpp each bundle their own copy
-//! of ggml, which can't be linked into one binary. The server only listens on
-//! 127.0.0.1, starts when you begin talking and quits after 15 idle minutes to
-//! give back its memory (about 3 GB). Nothing leaves the Mac.
+//! With Apple Intelligence on (macOS 26), Apple's own on-device model does
+//! it: nothing to download (AppleModel.swift). Otherwise Qwen3 1.7B, run by
+//! llama.cpp's `llama-server`, which ships inside Utter.app (built by
+//! scripts/build-llama-server.sh) and is downloaded with the speech models.
+//! It runs as its own process (whisper.cpp's voice detector bundles another
+//! copy of ggml), only listens on 127.0.0.1, starts when you begin talking
+//! and quits after 15 idle minutes to give back its memory (about 1.5 GB).
+//! Nothing leaves the Mac.
 //!
 //! Whatever happens (no model, server too slow, an answer that isn't a faithful
 //! rewrite), the dictation falls back to the rule-based text: formatting can
@@ -24,13 +26,71 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context, Result};
 use serde_json::json;
 
-/// Qwen3 4B Instruct (2507), 4-bit: 2.5 GB, Apache 2.0. Picked over Qwen 2.5
-/// 1.5B/3B, Qwen3 1.7B and Gemma 3 1B: it was the only one that kept
-/// self-corrections, other languages and long dictations intact without
-/// answering questions in the dictation.
-pub const MODEL_FILE: &str = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
-pub const MODEL_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
+/// Qwen3 1.7B, 4-bit: 1.1 GB, Apache 2.0. Against Qwen3 4B (2.5 GB) on the
+/// same dictations it kept self-corrections, lists and questions just as
+/// well, at 2 to 4 times the speed; it splits paragraphs less often.
+pub const MODEL_FILE: &str = "Qwen3-1.7B-Q4_K_M.gguf";
+pub const MODEL_URL: &str = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf";
+pub const MODEL_BYTES: u64 = 1_107_409_472;
+
+/// Stands for Apple's on-device model where a model file is expected.
+pub const APPLE: &str = "apple-intelligence";
+
+fn is_apple(model: &Path) -> bool {
+    model == Path::new(APPLE)
+}
+
+#[cfg(target_os = "macos")]
+mod apple {
+    use std::ffi::{c_char, CStr, CString};
+    unsafe extern "C" {
+        fn notch_apple_model_available() -> bool;
+        fn notch_apple_model_prewarm(instructions: *const c_char);
+        fn notch_apple_model_respond(instructions: *const c_char, prompt: *const c_char, timeout_ms: i32) -> *mut c_char;
+        fn notch_free_string(text: *mut c_char);
+    }
+    pub fn available() -> bool {
+        unsafe { notch_apple_model_available() }
+    }
+    pub fn prewarm(instructions: &str) {
+        let i = CString::new(instructions).unwrap_or_default();
+        unsafe { notch_apple_model_prewarm(i.as_ptr()) }
+    }
+    pub fn respond(instructions: &str, prompt: &str, timeout_ms: i32) -> Option<String> {
+        let i = CString::new(instructions).ok()?;
+        let p = CString::new(prompt).ok()?;
+        let out = unsafe { notch_apple_model_respond(i.as_ptr(), p.as_ptr(), timeout_ms) };
+        if out.is_null() {
+            return None;
+        }
+        let text = unsafe { CStr::from_ptr(out) }.to_string_lossy().into_owned();
+        unsafe { notch_free_string(out) };
+        Some(text)
+    }
+}
+#[cfg(not(target_os = "macos"))]
+mod apple {
+    pub fn available() -> bool { false }
+    pub fn prewarm(_: &str) {}
+    pub fn respond(_: &str, _: &str, _: i32) -> Option<String> { None }
+}
+
+/// Apple Intelligence is on, so Apple's model can format.
+pub fn apple_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(apple::available)
+}
+
+/// Instructions and worked examples as one text, for Apple's model (which
+/// takes no earlier turns).
+fn apple_instructions(vocabulary: &str) -> String {
+    let mut text = system_prompt(vocabulary);
+    text.push_str("\n\nExamples:");
+    for (said, written) in EXAMPLES {
+        text.push_str(&format!("\n\n<dictation>{said}</dictation>\n{written}"));
+    }
+    text
+}
 
 /// Quit the server after this long without a dictation.
 const IDLE: Duration = Duration::from_secs(15 * 60);
@@ -154,6 +214,10 @@ impl Formatter {
     /// server keeps them cached, so a dictation only costs its own words.
     pub fn prepare(&'static self, model: PathBuf, vocabulary: String) {
         *self.last_used.lock().unwrap() = Instant::now();
+        if is_apple(&model) {
+            std::thread::spawn(move || apple::prewarm(&apple_instructions(&vocabulary)));
+            return;
+        }
         std::thread::spawn(move || {
             if let Err(e) = self.ensure_started(&model) {
                 crate::log!("formatter didn't start: {e:#}");
@@ -258,9 +322,14 @@ impl Formatter {
     pub fn rewrite_unless(&self, model: &Path, text: &str, vocabulary: &str, cancel: &AtomicBool) -> Option<String> {
         *self.last_used.lock().unwrap() = Instant::now();
         let started = Instant::now();
-        let mut body = request_body(text, vocabulary, 1024);
-        body["stream"] = json!(true);
-        match self.stream(model, body, timeout_for(text), cancel) {
+        let answer = if is_apple(model) {
+            Self::ask_apple(text, vocabulary, cancel)
+        } else {
+            let mut body = request_body(text, vocabulary, 1024);
+            body["stream"] = json!(true);
+            self.stream(model, body, timeout_for(text), cancel)
+        };
+        match answer {
             Ok(None) => {
                 crate::log!("formatting cancelled after {} ms", started.elapsed().as_millis());
                 None
@@ -278,6 +347,28 @@ impl Formatter {
             Err(e) => {
                 crate::log!("formatting failed after {} ms: {e:#}", started.elapsed().as_millis());
                 Some(text.to_string())
+            }
+        }
+    }
+
+    /// Apple's model, on a thread of its own so `cancel` is heard at once.
+    fn ask_apple(text: &str, vocabulary: &str, cancel: &AtomicBool) -> Result<Option<String>> {
+        let instructions = apple_instructions(vocabulary);
+        let prompt = format!("<dictation>{text}</dictation>");
+        let timeout = timeout_for(text).as_millis() as i32;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(apple::respond(&instructions, &prompt, timeout));
+        });
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            match rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(Some(out)) => return Ok(Some(out)),
+                Ok(None) => return Err(anyhow!("Apple's model gave no answer")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(e) => return Err(anyhow!("{e}")),
             }
         }
     }
@@ -430,7 +521,7 @@ fn timeout_for(text: &str) -> Duration {
     Duration::from_millis(3_000 + 25 * words(text).len() as u64).min(Duration::from_secs(12))
 }
 
-fn request_body(text: &str, vocabulary: &str, max_tokens: u32) -> serde_json::Value {
+fn system_prompt(vocabulary: &str) -> String {
     let mut system = INSTRUCTIONS.to_string();
     let terms: Vec<&str> = vocabulary.split([',', '\n']).map(str::trim).filter(|w| !w.is_empty()).collect();
     if !terms.is_empty() {
@@ -438,6 +529,11 @@ fn request_body(text: &str, vocabulary: &str, max_tokens: u32) -> serde_json::Va
         system.push_str(&terms.join(", "));
         system.push('.');
     }
+    system
+}
+
+fn request_body(text: &str, vocabulary: &str, max_tokens: u32) -> serde_json::Value {
+    let system = system_prompt(vocabulary);
     let mut messages = vec![json!({"role": "system", "content": system})];
     for (said, written) in EXAMPLES {
         messages.push(json!({"role": "user", "content": format!("<dictation>{said}</dictation>")}));

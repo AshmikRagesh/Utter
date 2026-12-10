@@ -1,5 +1,7 @@
-//! Downloads the Whisper model once, on first launch. After that the app is
-//! fully offline.
+//! Downloads the models once, on first launch, with no choices: Parakeet
+//! for English and IndicConformer for the 22 Indian languages (1.3 GB), and
+//! the smart formatting model (1.1 GB) where Apple Intelligence can't do
+//! it, behind one progress bar. After that the app is fully offline.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -9,32 +11,23 @@ use futures_util::StreamExt;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
-/// Whisper large-v3-turbo, 5-bit quantised: 574 MB. Far more accurate than
-/// "small" and still fast on Apple Silicon.
-pub const MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
-pub const MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
-/// Older, smaller model still used if it's the only one on disk.
-const FALLBACK_FILE: &str = "ggml-small-q5_1.bin";
-
 fn models_dir(app: &AppHandle) -> PathBuf {
     app.path().app_data_dir().expect("no app data folder").join("models")
 }
 
-pub fn model_path(app: &AppHandle) -> PathBuf {
-    models_dir(app).join(MODEL_FILE)
+/// Where Parakeet (parakeet.rs) lives.
+pub fn parakeet_dir(app: &AppHandle) -> PathBuf {
+    models_dir(app).join("parakeet")
 }
 
-/// The best model that's already downloaded, if any.
-pub fn installed_model(app: &AppHandle) -> Option<PathBuf> {
-    [MODEL_FILE, FALLBACK_FILE]
-        .iter()
-        .map(|f| models_dir(app).join(f))
-        .find(|p| p.exists())
+/// Where the Indian languages model (indic.rs) lives.
+pub fn indic_dir(app: &AppHandle) -> PathBuf {
+    models_dir(app).join("indic-22")
 }
 
-pub fn label(path: &std::path::Path) -> &'static str {
-    if path.ends_with(MODEL_FILE) { "Whisper large-v3-turbo" } else { "Whisper small" }
+/// Both speech models are on this Mac.
+pub fn installed() -> bool {
+    crate::parakeet::PARAKEET.installed() && crate::indic::INDIC.installed()
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -43,84 +36,79 @@ pub struct Progress {
     pub total: u64,
 }
 
+/// Smart formatting needs its own model: no Apple Intelligence here, and
+/// this build has llama-server to run it.
+fn format_model_wanted() -> bool {
+    !crate::formatter::apple_available() && crate::formatter::available()
+}
+
+/// Everything Utter downloads is here.
+pub fn all_installed(app: &AppHandle) -> bool {
+    installed() && (!format_model_wanted() || format_model(app).is_some())
+}
+
+/// Deletes models earlier versions of Utter used and this one doesn't
+/// (Whisper, the per-language packs, the bigger formatting model): about
+/// 4 GB back.
+pub fn remove_old(app: &AppHandle) {
+    let dir = models_dir(app);
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let old = (name.starts_with("ggml-") && name.ends_with(".bin"))
+            || name == "indic"
+            || name == "Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
+        if old {
+            let path = entry.path();
+            let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+            if removed.is_ok() {
+                crate::log!("removed {name}, which this version doesn't use");
+            }
+        }
+    }
+}
+
 /// The smart formatting model, if it's downloaded.
 pub fn format_model(app: &AppHandle) -> Option<PathBuf> {
     let path = models_dir(app).join(crate::formatter::MODEL_FILE);
     path.exists().then_some(path)
 }
 
-/// Downloads the Whisper model, reporting progress as `download-progress`.
-pub async fn download(app: &AppHandle) -> Result<PathBuf> {
-    download_file(app, MODEL_URL, &models_dir(app).join(MODEL_FILE), |p| {
-        let _ = app.emit("download-progress", p);
-    })
-    .await
-}
-
-/// Downloads the smart formatting model, reporting progress as `format-download-progress`.
-pub async fn download_format_model(app: &AppHandle) -> Result<PathBuf> {
-    download_file(app, crate::formatter::MODEL_URL, &models_dir(app).join(crate::formatter::MODEL_FILE), |p| {
-        let _ = app.emit("format-download-progress", p);
-    })
-    .await
-}
-
-/// Where Parakeet (parakeet.rs) lives.
-pub fn parakeet_dir(app: &AppHandle) -> PathBuf {
-    models_dir(app).join("parakeet")
-}
-
-/// Downloads Parakeet, reporting progress as `parakeet-download-progress`.
-pub async fn download_parakeet(app: &AppHandle) -> Result<()> {
-    let dir = parakeet_dir(app);
-    for (url, file) in crate::parakeet::files() {
-        let dest = dir.join(&file);
+/// Downloads whatever of the speech models is missing, reporting overall
+/// progress as `download-progress`.
+pub async fn download(app: &AppHandle) -> Result<()> {
+    let mut wanted: Vec<(String, PathBuf, u64)> = Vec::new();
+    let parakeet = crate::parakeet::files().into_iter().zip(crate::parakeet::FILES.iter().map(|(_, size)| *size));
+    for ((url, file), size) in parakeet {
+        wanted.push((url, parakeet_dir(app).join(file), size));
+    }
+    let indic = crate::indic::files().into_iter().zip(crate::indic::FILES.iter().map(|(_, size)| *size));
+    for ((url, file), size) in indic {
+        wanted.push((url, indic_dir(app).join(file), size));
+    }
+    if format_model_wanted() {
+        let file = models_dir(app).join(crate::formatter::MODEL_FILE);
+        wanted.push((crate::formatter::MODEL_URL.into(), file, crate::formatter::MODEL_BYTES));
+    }
+    let total: u64 = wanted.iter().map(|(_, _, size)| size).sum();
+    let mut done: u64 = wanted.iter().filter(|(_, dest, _)| dest.exists()).map(|(_, _, size)| size).sum();
+    for (url, dest, size) in wanted {
         if dest.exists() {
             continue;
         }
+        let before = done;
         download_file(app, &url, &dest, |p: Progress| {
-            if file.starts_with("encoder") {
-                let _ = app.emit("parakeet-download-progress", p);
-            }
+            let _ = app.emit("download-progress", Progress { downloaded: before + p.downloaded, total });
         })
         .await?;
+        done += size;
     }
+    let _ = app.emit("download-progress", Progress { downloaded: total, total });
     Ok(())
 }
 
-/// Where language packs (indic.rs) live.
-pub fn packs_dir(app: &AppHandle) -> PathBuf {
-    models_dir(app).join("indic")
-}
-
-#[derive(Clone, serde::Serialize)]
-struct PackProgress {
-    language: String,
-    downloaded: u64,
-    total: u64,
-}
-
-/// Downloads `code`'s language pack, reporting progress as `pack-download-progress`.
-pub async fn download_pack(app: &AppHandle, code: &str) -> Result<()> {
-    let dir = packs_dir(app);
-    for (url, file) in crate::indic::pack_files(code) {
-        let dest = dir.join(&file);
-        if dest.exists() {
-            continue;
-        }
-        download_file(app, &url, &dest, |p: Progress| {
-            // The vocabulary is tiny: only the model's progress is shown.
-            if file.ends_with(".onnx") {
-                let _ = app.emit("pack-download-progress", PackProgress { language: code.into(), downloaded: p.downloaded, total: p.total });
-            }
-        })
-        .await?;
-    }
-    Ok(())
-}
-
-/// Files being downloaded now: two languages sharing a pack mustn't write
-/// the same file at once.
+/// Files being downloaded now: the setup screen and the launch check
+/// mustn't write the same file at once.
 static DOWNLOADING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 async fn download_file(_app: &AppHandle, url: &str, dest: &std::path::Path, emit: impl Fn(Progress)) -> Result<PathBuf> {

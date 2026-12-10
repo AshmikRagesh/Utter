@@ -21,15 +21,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// How long the talk key must be held before it counts as "talk" rather
 /// than a tap, a typed "b" or a shortcut.
 const HOLD_MS: i32 = 250;
-/// Below this loudness we assume nobody spoke (and skip Whisper, which
+/// Below this loudness we assume nobody spoke (and skip transcribing, which
 /// otherwise tends to invent "Thank you." from silence).
 const SILENCE_PEAK: f32 = 0.015;
 /// Shortest recording worth transcribing.
 const MIN_SECONDS: f32 = 0.3;
-/// After this long unused, macOS lets the GPU and Whisper's memory go cold and
-/// the next transcription takes 2–3 s instead of 0.7 s, so the talk key warms
-/// Whisper up while you speak.
-const WARM_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
@@ -117,7 +113,7 @@ impl LegacyHotkey {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    /// The languages you speak, as Whisper codes ("en", "ml", "hi"). Empty:
+    /// The languages you speak, as language codes ("en", "ml", "hi"). Empty:
     /// any language, detected each time.
     languages: Option<Vec<String>>,
     /// Before languages: one language, or "auto".
@@ -125,7 +121,9 @@ struct Settings {
     language: Option<String>,
     vocabulary: String,
     shortcuts: Option<Shortcuts>,
-    /// Smart formatting (formatter.rs), used once its model is downloaded.
+    /// No longer read: smart formatting is always on. Kept so older
+    /// settings files still load.
+    #[allow(dead_code)]
     formatting: bool,
     /// Your dictionary's corrections: "what Utter writes" → "what you want".
     replacements: Vec<cleanup::Replacement>,
@@ -133,8 +131,6 @@ struct Settings {
     microphone: String,
     /// Lower other sound while you talk.
     duck: bool,
-    /// Write English with Parakeet (parakeet.rs) once it's downloaded.
-    parakeet: bool,
     #[serde(skip_serializing)]
     hotkey: Option<LegacyHotkey>,
 }
@@ -150,7 +146,6 @@ impl Default for Settings {
             replacements: Vec::new(),
             microphone: audio::BUILT_IN.into(),
             duck: true,
-            parakeet: true,
             hotkey: None,
         }
     }
@@ -158,15 +153,18 @@ impl Default for Settings {
 
 impl Settings {
     fn languages(&self) -> Vec<String> {
-        if let Some(languages) = &self.languages {
-            return languages.clone();
+        // Utter writes English and the 22 Indian languages; English when
+        // nothing (else) is chosen.
+        let chosen = match (&self.languages, self.language.as_deref()) {
+            (Some(languages), _) => languages.clone(),
+            (None, Some(code)) => vec![code.to_string()],
+            (None, None) => Vec::new(),
+        };
+        let mut languages: Vec<String> = chosen.into_iter().filter(|c| transcribe::supported(c)).collect();
+        if languages.is_empty() {
+            languages.push("en".into());
         }
-        // One language used to be the only choice, and English the default,
-        // so English or "auto" meant "not chosen": detect any language now.
-        match self.language.as_deref() {
-            None | Some("auto" | "en") => Vec::new(),
-            Some(code) => vec![code.to_string()],
-        }
+        languages
     }
 
     fn shortcuts(&self) -> Shortcuts {
@@ -185,18 +183,14 @@ struct AppState {
     rec: Mutex<Rec>,
     engine: transcribe::Engine,
     vad: vad::Vad,
-    /// When Whisper last ran (a dictation or a warm-up).
-    whisper_used: Mutex<Instant>,
     history: Mutex<Vec<Entry>>,
     languages: Mutex<Vec<String>>,
     vocabulary: Mutex<String>,
     shortcuts: Mutex<Shortcuts>,
-    formatting: Mutex<bool>,
     replacements: Mutex<Vec<cleanup::Replacement>>,
     microphone: Mutex<String>,
     duck: Mutex<bool>,
     model_loading: Mutex<bool>,
-    model_name: Mutex<String>,
     user_name: String,
 }
 
@@ -206,11 +200,8 @@ struct Status {
     model_downloaded: bool,
     model_ready: bool,
     model_loading: bool,
-    model_name: String,
     history: Vec<Entry>,
     languages: Vec<String>,
-    /// Languages whose pack (indic.rs) is downloaded.
-    packs: Vec<String>,
     vocabulary: String,
     accessibility: bool,
     microphone: notch::MicAccess,
@@ -218,12 +209,6 @@ struct Status {
     shortcuts: Shortcuts,
     /// What macOS does on its own when fn is pressed (see `notch::fn_usage`).
     fn_usage: i32,
-    /// This build has llama-server inside, so smart formatting can work.
-    format_available: bool,
-    format_downloaded: bool,
-    formatting: bool,
-    parakeet_downloaded: bool,
-    parakeet: bool,
     replacements: Vec<cleanup::Replacement>,
     /// The chosen microphone (audio::BUILT_IN, audio::SYSTEM or a name),
     /// and those connected now.
@@ -294,10 +279,13 @@ fn report_error(message: impl Into<String>) {
     let _ = app().emit("app-error", message.into());
 }
 
-/// The formatting model, when smart formatting is on and can run.
+/// What does smart formatting (always on): Apple's model when Apple
+/// Intelligence is on, else Utter's own once it's downloaded.
 fn formatting_model(app: &AppHandle) -> Option<std::path::PathBuf> {
-    let on = *app.state::<AppState>().formatting.lock().unwrap();
-    if on && formatter::available() { model::format_model(app) } else { None }
+    if formatter::apple_available() {
+        return Some(std::path::PathBuf::from(formatter::APPLE));
+    }
+    if formatter::available() { model::format_model(app) } else { None }
 }
 
 // ---------- called by the Swift notch widget ----------
@@ -311,7 +299,8 @@ extern "C" fn on_start() {
             log!("start ignored: already recording");
             return;
         }
-        if !state.engine.is_loaded() {
+        let languages = state.languages.lock().unwrap().clone();
+        if !state.engine.is_loaded(&languages) {
             drop(rec);
             if *state.model_loading.lock().unwrap() {
                 notch::problem(notch::Problem::ModelLoading, "");
@@ -325,19 +314,6 @@ extern "C" fn on_start() {
     // Load the formatting model while you talk, so it's ready when you stop.
     if let Some(model) = formatting_model(app()) {
         formatter::FORMATTER.prepare(model, state.vocabulary.lock().unwrap().clone());
-    }
-    let cold = {
-        let mut used = state.whisper_used.lock().unwrap();
-        let cold = used.elapsed() > WARM_FOR;
-        *used = Instant::now();
-        cold
-    };
-    if cold {
-        std::thread::spawn(|| {
-            let started = Instant::now();
-            let _ = app().state::<AppState>().engine.transcribe(&audio::pad_for_whisper(Vec::new()), &["en".to_string()], "", "");
-            log!("warmed Whisper up in {} ms", started.elapsed().as_millis());
-        });
     }
 
     std::thread::spawn(|| {
@@ -432,7 +408,7 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
         let rest = captured.samples.get(progress.committed..).unwrap_or_default();
         let mut pcm = audio::resample_to_16k(rest, captured.sample_rate);
         // Nobody spoke (noise, typing, a breath): transcribe nothing rather than
-        // let Whisper make something up. Otherwise drop the silence around the speech.
+        // let the speech model make something up. Otherwise drop the silence around the speech.
         let mut speech = true;
         if state.vad.is_loaded() {
             match state.vad.speech(&pcm) {
@@ -450,7 +426,6 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
         let mut raw = progress.text.clone();
         let mut last = String::new();
         if speech {
-            *state.whisper_used.lock().unwrap() = Instant::now();
             match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text) {
                 Ok(heard) => {
                     last = heard.text;
@@ -524,32 +499,34 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
 // ---------- model ----------
 
 fn load_model_in_background(app: &AppHandle) {
-    let Some(path) = model::installed_model(app) else {
+    if !model::installed() {
         return;
-    };
+    }
     let state = app.state::<AppState>();
     {
         let mut loading = state.model_loading.lock().unwrap();
-        if *loading || state.engine.is_loaded() {
+        let languages = state.languages.lock().unwrap().clone();
+        if *loading || state.engine.is_loaded(&languages) {
             return;
         }
         *loading = true;
     }
-    *state.model_name.lock().unwrap() = model::label(&path).to_string();
     let app = app.clone();
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
         let started = Instant::now();
-        log!("loading model {}", path.display());
-        let result = state.engine.load(&path);
+        log!("loading the speech models");
+        let languages = state.languages.lock().unwrap().clone();
+        let result = state.engine.load(&languages);
         *state.model_loading.lock().unwrap() = false;
         match result {
             Ok(()) => {
                 log!("model ready in {} ms", started.elapsed().as_millis());
-                // The first run on the GPU compiles its shaders (~1 s). Do it
-                // now on silence, so the first real dictation is fast.
+                // The first run of each model sets itself up; do it now on
+                // silence, so the first real dictation is quick.
                 let warm = Instant::now();
-                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &["en".to_string()], "", "");
+                let languages = state.languages.lock().unwrap().clone();
+                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &languages, "", "");
                 log!("warmed up in {} ms", warm.elapsed().as_millis());
                 let _ = app.emit("model-ready", true);
             }
@@ -566,37 +543,26 @@ fn load_model_in_background(app: &AppHandle) {
 #[tauri::command]
 fn get_status(app: AppHandle, state: State<AppState>) -> Status {
     let recording = !matches!(*state.rec.lock().unwrap(), Rec::None);
+    // Read once: locking it twice in one statement would deadlock.
+    let languages = state.languages.lock().unwrap().clone();
     Status {
         phase: if recording { Phase::Recording } else { Phase::Idle },
-        model_downloaded: model::installed_model(&app).is_some(),
-        model_ready: state.engine.is_loaded(),
+        model_downloaded: model::all_installed(&app),
+        model_ready: state.engine.is_loaded(&languages),
         model_loading: *state.model_loading.lock().unwrap(),
-        model_name: state.model_name.lock().unwrap().clone(),
         history: state.history.lock().unwrap().clone(),
-        languages: state.languages.lock().unwrap().clone(),
-        packs: indic::PACKS.all_installed(),
+        languages,
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
         user_name: state.user_name.clone(),
         shortcuts: state.shortcuts.lock().unwrap().clone(),
         fn_usage: notch::fn_usage(),
-        format_available: formatter::available(),
-        format_downloaded: model::format_model(&app).is_some(),
-        parakeet_downloaded: parakeet::PARAKEET.installed(),
-        parakeet: parakeet::ENABLED.load(std::sync::atomic::Ordering::Relaxed),
-        formatting: *state.formatting.lock().unwrap(),
         replacements: state.replacements.lock().unwrap().clone(),
         mic_choice: state.microphone.lock().unwrap().clone(),
         microphones: audio::microphones(),
         duck: *state.duck.lock().unwrap(),
     }
-}
-
-#[tauri::command]
-async fn download_format_model(app: AppHandle) -> Result<(), String> {
-    model::download_format_model(&app).await.map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 #[tauri::command]
@@ -620,83 +586,51 @@ fn set_duck(app: AppHandle, state: State<AppState>, on: bool) {
 }
 
 #[tauri::command]
-fn set_formatting(app: AppHandle, state: State<AppState>, on: bool) {
-    *state.formatting.lock().unwrap() = on;
-    if !on {
-        formatter::FORMATTER.stop();
-    }
-    save_settings(&app, &state);
-}
-
-#[tauri::command]
 async fn download_model(app: AppHandle) -> Result<(), String> {
     model::download(&app).await.map_err(|e| e.to_string())?;
     load_model_in_background(&app);
     Ok(())
 }
 
-#[tauri::command]
-fn set_languages(app: AppHandle, state: State<AppState>, languages: Vec<String>) {
-    prepare_packs(&languages);
-    prepare_parakeet(&languages);
-    *state.languages.lock().unwrap() = languages;
-    save_settings(&app, &state);
-}
-
-#[tauri::command]
-async fn download_parakeet(app: AppHandle) -> Result<(), String> {
-    model::download_parakeet(&app).await.map_err(|e| e.to_string())?;
-    log!("Parakeet downloaded");
-    prepare_parakeet(&app.state::<AppState>().languages.lock().unwrap());
-    Ok(())
-}
-
-#[tauri::command]
-fn set_parakeet(app: AppHandle, state: State<AppState>, on: bool) {
-    parakeet::ENABLED.store(on, std::sync::atomic::Ordering::Relaxed);
-    prepare_parakeet(&state.languages.lock().unwrap());
-    save_settings(&app, &state);
-}
-
-/// Loads Parakeet in the background if it will write your English, and
-/// lets go of it if not.
-fn prepare_parakeet(languages: &[String]) {
-    let english = languages.is_empty() || languages.iter().any(|l| l == "en");
-    if !(english && parakeet::active()) {
-        parakeet::PARAKEET.unload();
+/// At launch: fetch whatever is missing (an update may need a new model),
+/// with no questions. The setup screen shows the progress.
+fn download_missing(app: &AppHandle) {
+    model::remove_old(app);
+    if model::all_installed(app) {
         return;
     }
-    std::thread::spawn(|| {
-        if let Err(e) = parakeet::PARAKEET.prepare() {
-            log!("Parakeet: {e:#}");
-        }
-    });
-}
-
-#[tauri::command]
-async fn download_pack(app: AppHandle, language: String) -> Result<(), String> {
-    if !indic::has_pack(&language) {
-        return Err(format!("There's no language pack for {language}"));
-    }
-    model::download_pack(&app, &language).await.map_err(|e| e.to_string())?;
-    log!("{language} language pack downloaded");
-    let languages = app.state::<AppState>().languages.lock().unwrap().clone();
-    prepare_packs(&languages);
-    Ok(())
-}
-
-/// Loads the packs of the languages you speak in the background, so the
-/// first dictation in one doesn't wait, and lets go of the others.
-fn prepare_packs(languages: &[String]) {
-    indic::PACKS.keep_only(languages);
-    let wanted: Vec<String> = languages.iter().filter(|c| indic::PACKS.installed(c)).cloned().collect();
-    std::thread::spawn(move || {
-        for code in wanted {
-            if let Err(e) = indic::PACKS.prepare(&code) {
-                log!("{code} language pack: {e:#}");
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        log!("downloading the models");
+        match model::download(&app).await {
+            Ok(()) => {
+                log!("models downloaded");
+                load_model_in_background(&app);
+            }
+            Err(e) => {
+                log!("download failed: {e:#}");
+                let _ = app.emit("download-failed", e.to_string());
             }
         }
     });
+}
+
+#[tauri::command]
+fn set_languages(app: AppHandle, state: State<AppState>, languages: Vec<String>) {
+    let mut languages: Vec<String> = languages.into_iter().filter(|c| transcribe::supported(c)).collect();
+    if languages.is_empty() {
+        languages.push("en".into());
+    }
+    *state.languages.lock().unwrap() = languages.clone();
+    save_settings(&app, &state);
+    // Load what the new languages need, and free what they don't.
+    if model::installed() {
+        std::thread::spawn(move || {
+            if let Err(e) = app.state::<AppState>().engine.load(&languages) {
+                log!("{e:#}");
+            }
+        });
+    }
 }
 
 #[tauri::command]
@@ -742,11 +676,10 @@ fn save_settings(app: &AppHandle, state: &AppState) {
         language: None,
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         shortcuts: Some(state.shortcuts.lock().unwrap().clone()),
-        formatting: *state.formatting.lock().unwrap(),
+        formatting: true,
         replacements: state.replacements.lock().unwrap().clone(),
         microphone: state.microphone.lock().unwrap().clone(),
         duck: *state.duck.lock().unwrap(),
-        parakeet: parakeet::ENABLED.load(std::sync::atomic::Ordering::Relaxed),
         hotkey: None,
     };
     store::save(app, store::SETTINGS, &settings);
@@ -859,17 +792,14 @@ pub fn run() {
             rec: Mutex::new(Rec::None),
             engine: transcribe::Engine::default(),
             vad: vad::Vad::default(),
-            whisper_used: Mutex::new(Instant::now()),
             history: Mutex::new(Vec::new()),
             languages: Mutex::new(Vec::new()),
             vocabulary: Mutex::new(String::new()),
             shortcuts: Mutex::new(Shortcuts::default()),
-            formatting: Mutex::new(true),
             replacements: Mutex::new(Vec::new()),
             microphone: Mutex::new(audio::BUILT_IN.into()),
             duck: Mutex::new(true),
             model_loading: Mutex::new(false),
-            model_name: Mutex::new(String::new()),
             user_name: first_name(),
         })
         .setup(|app| {
@@ -885,21 +815,17 @@ pub fn run() {
                     *state.shortcuts.lock().unwrap() = settings.shortcuts();
                     *state.languages.lock().unwrap() = settings.languages();
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
-                    *state.formatting.lock().unwrap() = settings.formatting;
                     *state.replacements.lock().unwrap() = settings.replacements;
                     *state.microphone.lock().unwrap() = settings.microphone;
                     *state.duck.lock().unwrap() = settings.duck;
-                    parakeet::ENABLED.store(settings.parakeet, std::sync::atomic::Ordering::Relaxed);
                 }
                 notch::set_ducking(*state.duck.lock().unwrap());
             }
             if let Ok(dir) = app.path().app_data_dir() {
                 formatter::FORMATTER.setup(&dir);
             }
-            indic::PACKS.setup(model::packs_dir(app.handle()));
-            prepare_packs(&app.state::<AppState>().languages.lock().unwrap());
+            indic::INDIC.setup(model::indic_dir(app.handle()));
             parakeet::PARAKEET.setup(model::parakeet_dir(app.handle()));
-            prepare_parakeet(&app.state::<AppState>().languages.lock().unwrap());
             match app.path().resolve(vad::MODEL_FILE, tauri::path::BaseDirectory::Resource) {
                 Ok(path) => match app.state::<AppState>().vad.load(&path) {
                     Ok(()) => log!("voice detection ready"),
@@ -912,6 +838,7 @@ pub fn run() {
             notch::setup(on_start, on_stop, HOLD_MS);
             notch::set_shortcuts(&serde_json::to_string(&shortcuts).unwrap_or_default());
             load_model_in_background(app.handle());
+            download_missing(app.handle());
             run_test_dictations();
             build_tray(app, &shortcuts)?;
             Ok(())
@@ -919,15 +846,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_status,
             download_model,
-            download_format_model,
-            set_formatting,
             set_replacements,
             set_microphone,
             set_duck,
             set_languages,
-            download_pack,
-            download_parakeet,
-            set_parakeet,
             set_vocabulary,
             set_shortcuts,
             record_shortcut,
