@@ -46,7 +46,7 @@ const CUT_LATEST_FROM_END: f32 = 0.6;
 const PREVIEW_EVERY: Duration = Duration::from_millis(500);
 /// Audio needed before the first language check: on less, the speech model guesses
 /// wildly (a second of English heard as Malayalam).
-const FIRST_GUESS_SECONDS: f32 = 1.5;
+pub const FIRST_GUESS_SECONDS: f32 = 1.5;
 /// Audio kept before the first word and after the last of a piece.
 const MARGIN_SECONDS: f32 = 0.25;
 
@@ -59,10 +59,10 @@ pub struct Progress {
     pub committed: usize,
     /// The committed text, formatted as it comes (when smart formatting is on).
     pub rolling: crate::formatter::Rolling,
-    /// The language you were last heard speaking. Once a piece is committed,
-    /// previews use it rather than detecting again, so they're quicker and
-    /// don't flip between languages; the last piece uses it too, so
-    /// stopping never waits on a language check.
+    /// The language you were last heard speaking. Every committed piece is
+    /// checked again (leaning to this one), so a wrong first guess never
+    /// sticks for the whole dictation; previews after a committed piece
+    /// just use it, so they're quick and don't flip.
     pub language: Option<String>,
     /// `language` came from a committed piece, not a preview.
     pub language_settled: bool,
@@ -164,13 +164,16 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
             }
             Step::Commit { from, to } => {
                 let piece = &pcm[(from * RATE) as usize..((to * RATE) as usize).min(pcm.len())];
-                // Once your language is known it's kept for the rest of the
-                // dictation: checking it again took a second a piece.
-                let languages = match &progress.language {
-                    Some(language) if progress.language_settled => vec![language.clone()],
-                    _ => context.languages.clone(),
-                };
-                match state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &languages, &context.vocabulary, &progress.text) {
+                // Each piece is checked in all your languages (a tenth of a
+                // second), leaning to the one you've been speaking.
+                let heard = state.engine.transcribe(
+                    &audio::pad_for_whisper(piece.to_vec()),
+                    &context.languages,
+                    &context.vocabulary,
+                    &progress.text,
+                    progress.language.as_deref(),
+                );
+                match heard {
                     Ok(heard) => {
                         let text = heard.text;
                         progress.language = Some(heard.language);
@@ -198,13 +201,17 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                 if languages.len() != 1 && (piece.len() as f32 / RATE) < FIRST_GUESS_SECONDS {
                     continue;
                 }
-                if let Ok(heard) = state.engine.transcribe(&audio::pad_for_whisper(piece.to_vec()), &languages, &context.vocabulary, &progress.text) {
+                let heard = state.engine.transcribe(
+                    &audio::pad_for_whisper(piece.to_vec()),
+                    &languages,
+                    &context.vocabulary,
+                    &progress.text,
+                    progress.language.as_deref(),
+                );
+                if let Ok(heard) = heard {
+                    // A guess for the previews; the next committed piece
+                    // checks it again.
                     progress.language = Some(heard.language);
-                    // A clear answer on a couple of seconds of speech is
-                    // kept: later previews and pieces skip the check.
-                    if heard.sure && piece.len() as f32 / RATE >= 2.0 {
-                        progress.language_settled = true;
-                    }
                     let mut preview = progress.clone();
                     preview.push(&heard.text);
                     if preview.text != shown && !stop.load(Ordering::SeqCst) {

@@ -64,7 +64,7 @@ fn main() {
         }
         let pcm = utter_lib::audio::pad_for_whisper(pcm);
         let t = Instant::now();
-        let heard = engine.transcribe(&pcm, &languages, "", "").expect("transcribe");
+        let heard = engine.transcribe(&pcm, &languages, "", "", None).expect("transcribe");
         let raw = heard.text;
         println!("\n{wav}: {:.1}s audio, {} in {} ms", mono.len() as f32 / rate as f32, heard.language, t.elapsed().as_millis());
         println!("raw:     {raw}");

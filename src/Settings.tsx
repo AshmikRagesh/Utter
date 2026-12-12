@@ -50,7 +50,7 @@ export function Settings(props: Props) {
         <Row
           Icon={GlobeIcon}
           title="Languages"
-          body="English and all 22 Indian languages are built in. Add the ones you speak, and Utter tells them apart as you talk."
+          body="All 22 Indian languages and English are already on your Mac. Add only the ones you speak: Utter tells them apart as you talk, and fewer means fewer mix-ups."
         >
           <LanguagePicker value={status.languages} onChange={onLanguages} />
         </Row>

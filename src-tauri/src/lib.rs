@@ -418,15 +418,18 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             }
         }
         let rest_seconds = pcm.len() as f32 / 16e3;
-        // The language you were heard speaking while you talked: checking it
-        // again here would add a second to every dictation.
+        // A short last bit is too little to tell languages apart: it's in
+        // the language you were heard speaking. A longer one is checked
+        // (a tenth of a second), leaning to that language.
         if let Some(language) = &progress.language {
-            languages = vec![language.clone()];
+            if rest_seconds < live::FIRST_GUESS_SECONDS {
+                languages = vec![language.clone()];
+            }
         }
         let mut raw = progress.text.clone();
         let mut last = String::new();
         if speech {
-            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text) {
+            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text, progress.language.as_deref()) {
                 Ok(heard) => {
                     last = heard.text;
                     if !raw.is_empty() && !last.is_empty() {
@@ -526,7 +529,7 @@ fn load_model_in_background(app: &AppHandle) {
                 // silence, so the first real dictation is quick.
                 let warm = Instant::now();
                 let languages = state.languages.lock().unwrap().clone();
-                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &languages, "", "");
+                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &languages, "", "", None);
                 log!("warmed up in {} ms", warm.elapsed().as_millis());
                 let _ = app.emit("model-ready", true);
             }
