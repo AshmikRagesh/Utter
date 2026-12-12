@@ -514,7 +514,9 @@ impl Rolling {
 
 /// The most formatting may add after you stop: past this, the last
 /// paragraph is pasted as transcribed (cleaned up, just not reworded).
-const FINISH_WITHIN: Duration = Duration::from_millis(1200);
+/// At 1.2 s, a busy Mac often waited the whole time and got the plain
+/// text anyway; a rewrite that's coming usually lands within 0.8 s.
+const FINISH_WITHIN: Duration = Duration::from_millis(800);
 
 /// Generous for long dictations; a stuck server shouldn't hold a paste back for long.
 fn timeout_for(text: &str) -> Duration {
