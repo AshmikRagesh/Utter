@@ -32,6 +32,8 @@ export type Status = {
   microphones: string[];
   /** Lower other sound while you talk. */
   duck: boolean;
+  /** Indian languages are written in English letters (Manglish, Hinglish). */
+  english_letters: boolean;
 };
 
 export type Replacement = { from: string; to: string };

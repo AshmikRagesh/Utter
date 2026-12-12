@@ -183,7 +183,7 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                         progress.push(&text);
                         progress.committed += (to * tap.sample_rate as f32) as usize;
                         shown = progress.text.clone();
-                        show(&crate::cleanup::clean(&shown), "");
+                        show(&crate::in_your_letters(&crate::cleanup::clean(&shown), progress.language.as_deref()), "");
                         rolling.lock().unwrap().push(&crate::cleanup::clean_piece(&text, &before));
                     }
                     Err(e) => crate::log!("live: {e:#}"),
@@ -217,7 +217,13 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                     if preview.text != shown && !stop.load(Ordering::SeqCst) {
                         shown = preview.text;
                         let (sure, unsure) = split_preview(&progress.text, &shown);
-                        show(&sure, &unsure);
+                        // In English letters, the whole is converted at once so the
+                        // preview isn't capitalized as if it began a sentence.
+                        let language = progress.language.as_deref();
+                        let sure_letters = crate::in_your_letters(&sure, language);
+                        let all = crate::in_your_letters(format!("{sure} {unsure}").trim(), language);
+                        let unsure_letters = all.strip_prefix(sure_letters.as_str()).map(str::trim).unwrap_or(&all).to_string();
+                        show(&sure_letters, &unsure_letters);
                     }
                 }
                 last_preview = Instant::now();

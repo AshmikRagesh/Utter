@@ -1,5 +1,6 @@
 //! Downloads the models once, on first launch, with no choices: Parakeet
-//! for English and IndicConformer for the 22 Indian languages (1.3 GB), and
+//! for English and IndicConformer for the 22 Indian languages (1.3 GB),
+//! IndicXlit for writing them in English letters (46 MB), and
 //! the smart formatting model (1.1 GB) where Apple Intelligence can't do
 //! it, behind one progress bar. After that the app is fully offline.
 
@@ -25,6 +26,11 @@ pub fn indic_dir(app: &AppHandle) -> PathBuf {
     models_dir(app).join("indic-22")
 }
 
+/// Where the English letters model (xlit.rs) lives.
+pub fn xlit_dir(app: &AppHandle) -> PathBuf {
+    models_dir(app).join("xlit")
+}
+
 /// Both speech models are on this Mac.
 pub fn installed() -> bool {
     crate::parakeet::PARAKEET.installed() && crate::indic::INDIC.installed()
@@ -44,7 +50,7 @@ fn format_model_wanted() -> bool {
 
 /// Everything Utter downloads is here.
 pub fn all_installed(app: &AppHandle) -> bool {
-    installed() && (!format_model_wanted() || format_model(app).is_some())
+    installed() && crate::xlit::XLIT.installed() && (!format_model_wanted() || format_model(app).is_some())
 }
 
 /// Deletes models earlier versions of Utter used and this one doesn't
@@ -85,6 +91,10 @@ pub async fn download(app: &AppHandle) -> Result<()> {
     let indic = crate::indic::files().into_iter().zip(crate::indic::FILES.iter().map(|(_, size)| *size));
     for ((url, file), size) in indic {
         wanted.push((url, indic_dir(app).join(file), size));
+    }
+    let xlit = crate::xlit::files().into_iter().zip(crate::xlit::FILES.iter().map(|(_, size)| *size));
+    for ((url, file), size) in xlit {
+        wanted.push((url, xlit_dir(app).join(file), size));
     }
     if format_model_wanted() {
         let file = models_dir(app).join(crate::formatter::MODEL_FILE);

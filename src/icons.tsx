@@ -176,6 +176,8 @@ export const VolumeIcon = icon(
 
 export const ArrowRightIcon = icon(<path d="M5 12h14M13 6l6 6-6 6" />);
 
+export const LettersIcon = icon(<path d="m3 17 4-10 4 10M4.6 13h4.8M14 9.5a3 3 0 1 1 0 5.6M20 8.5V17" />);
+
 export const PlusIcon = icon(<path d="M5 12h14M12 5v14" />);
 
 export const HistoryIcon = icon(

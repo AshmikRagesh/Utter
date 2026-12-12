@@ -182,6 +182,11 @@ export default function App() {
     call("set_duck", { on });
   };
 
+  const setEnglishLetters = (on: boolean) => {
+    setStatus((s) => s && { ...s, english_letters: on });
+    call("set_english_letters", { on });
+  };
+
   const setVocabulary = (vocabulary: string) => {
     setStatus((s) => s && { ...s, vocabulary });
     call("set_vocabulary", { vocabulary });
@@ -244,6 +249,7 @@ export default function App() {
                   status={status}
                   onMicrophone={setMicrophone}
                   onDuck={setDuck}
+                  onEnglishLetters={setEnglishLetters}
                   count={visible.length}
                   onLanguages={setLanguages}
                   onShortcuts={setShortcuts}

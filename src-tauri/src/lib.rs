@@ -11,6 +11,7 @@ pub mod paste;
 pub mod store;
 pub mod transcribe;
 pub mod vad;
+pub mod xlit;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -131,6 +132,8 @@ struct Settings {
     microphone: String,
     /// Lower other sound while you talk.
     duck: bool,
+    /// Write Indian languages in English letters (Manglish, Hinglish).
+    english_letters: bool,
     #[serde(skip_serializing)]
     hotkey: Option<LegacyHotkey>,
 }
@@ -146,6 +149,7 @@ impl Default for Settings {
             replacements: Vec::new(),
             microphone: audio::BUILT_IN.into(),
             duck: true,
+            english_letters: false,
             hotkey: None,
         }
     }
@@ -190,6 +194,7 @@ struct AppState {
     replacements: Mutex<Vec<cleanup::Replacement>>,
     microphone: Mutex<String>,
     duck: Mutex<bool>,
+    english_letters: std::sync::atomic::AtomicBool,
     model_loading: Mutex<bool>,
     user_name: String,
 }
@@ -215,6 +220,25 @@ struct Status {
     mic_choice: String,
     microphones: Vec<String>,
     duck: bool,
+    english_letters: bool,
+}
+
+impl AppState {
+    /// Indian languages are written in English letters (and that model is
+    /// downloaded).
+    fn english_letters(&self) -> bool {
+        self.english_letters.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// `text` as it should be typed: in English letters if you chose that.
+/// `language` is the dictation's.
+pub(crate) fn in_your_letters(text: &str, language: Option<&str>) -> String {
+    let state = state();
+    if !state.english_letters() || !xlit::XLIT.installed() {
+        return text.to_string();
+    }
+    xlit::XLIT.romanize(text, language.unwrap_or(""))
 }
 
 fn app() -> &'static AppHandle {
@@ -428,10 +452,12 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
         }
         let mut raw = progress.text.clone();
         let mut last = String::new();
+        let mut language = progress.language.clone();
         if speech {
             match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text, progress.language.as_deref()) {
                 Ok(heard) => {
                     last = heard.text;
+                    language.get_or_insert(heard.language);
                     if !raw.is_empty() && !last.is_empty() {
                         raw.push(' ');
                     }
@@ -468,8 +494,10 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
                 progress.rolling.finish(&model, &cleanup::clean_piece(&last, &progress.text), &vocabulary)
             };
         }
-        // Again after formatting, which may have rewritten a corrected word.
+        // Again after formatting, which may have rewritten a corrected word,
+        // and after English letters, so your corrections can fix those too.
         let text = cleanup::replace(&text, &replacements);
+        let text = cleanup::replace(&in_your_letters(&text, language.as_deref()), &replacements);
         log!("ready {} ms after you stopped", stopped.elapsed().as_millis());
         // Test mode: the text goes into a file next to the audio (a.wav →
         // a.wav.txt) instead of into your apps and history.
@@ -565,6 +593,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         mic_choice: state.microphone.lock().unwrap().clone(),
         microphones: audio::microphones(),
         duck: *state.duck.lock().unwrap(),
+        english_letters: state.english_letters(),
     }
 }
 
@@ -578,6 +607,16 @@ fn set_replacements(app: AppHandle, state: State<AppState>, replacements: Vec<cl
 fn set_microphone(app: AppHandle, state: State<AppState>, microphone: String) {
     log!("microphone: {microphone}");
     *state.microphone.lock().unwrap() = microphone;
+    save_settings(&app, &state);
+}
+
+#[tauri::command]
+fn set_english_letters(app: AppHandle, state: State<AppState>, on: bool) {
+    log!("english letters: {on}");
+    state.english_letters.store(on, std::sync::atomic::Ordering::SeqCst);
+    if !on {
+        xlit::XLIT.unload();
+    }
     save_settings(&app, &state);
 }
 
@@ -683,6 +722,7 @@ fn save_settings(app: &AppHandle, state: &AppState) {
         replacements: state.replacements.lock().unwrap().clone(),
         microphone: state.microphone.lock().unwrap().clone(),
         duck: *state.duck.lock().unwrap(),
+        english_letters: state.english_letters(),
         hotkey: None,
     };
     store::save(app, store::SETTINGS, &settings);
@@ -802,6 +842,7 @@ pub fn run() {
             replacements: Mutex::new(Vec::new()),
             microphone: Mutex::new(audio::BUILT_IN.into()),
             duck: Mutex::new(true),
+            english_letters: std::sync::atomic::AtomicBool::new(false),
             model_loading: Mutex::new(false),
             user_name: first_name(),
         })
@@ -821,6 +862,7 @@ pub fn run() {
                     *state.replacements.lock().unwrap() = settings.replacements;
                     *state.microphone.lock().unwrap() = settings.microphone;
                     *state.duck.lock().unwrap() = settings.duck;
+                    state.english_letters.store(settings.english_letters, std::sync::atomic::Ordering::SeqCst);
                 }
                 notch::set_ducking(*state.duck.lock().unwrap());
             }
@@ -829,6 +871,7 @@ pub fn run() {
             }
             indic::INDIC.setup(model::indic_dir(app.handle()));
             parakeet::PARAKEET.setup(model::parakeet_dir(app.handle()));
+            xlit::XLIT.setup(model::xlit_dir(app.handle()));
             match app.path().resolve(vad::MODEL_FILE, tauri::path::BaseDirectory::Resource) {
                 Ok(path) => match app.state::<AppState>().vad.load(&path) {
                     Ok(()) => log!("voice detection ready"),
@@ -852,6 +895,7 @@ pub fn run() {
             set_replacements,
             set_microphone,
             set_duck,
+            set_english_letters,
             set_languages,
             set_vocabulary,
             set_shortcuts,

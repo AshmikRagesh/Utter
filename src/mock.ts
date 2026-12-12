@@ -50,6 +50,7 @@ let status: Status = {
   mic_choice: "built-in",
   microphones: ["MacBook Air Microphone", "AirPods Pro"],
   duck: true,
+  english_letters: false,
 };
 
 let stopRecording: ((v: null) => void) | undefined;
@@ -129,6 +130,9 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       return;
     case "set_duck":
       status = { ...status, duck: args?.on as boolean };
+      return;
+    case "set_english_letters":
+      status = { ...status, english_letters: args?.on as boolean };
       return;
   }
 }

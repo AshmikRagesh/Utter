@@ -20,6 +20,7 @@ import {
   GlobeIcon,
   HistoryIcon,
   KeyboardIcon,
+  LettersIcon,
   MicIcon,
   VolumeIcon,
 } from "./icons";
@@ -29,6 +30,7 @@ type Props = {
   count: number;
   onMicrophone: (microphone: string) => void;
   onDuck: (on: boolean) => void;
+  onEnglishLetters: (on: boolean) => void;
   onLanguages: (codes: string[]) => void;
   onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
@@ -54,6 +56,11 @@ export function Settings(props: Props) {
         >
           <LanguagePicker value={status.languages} onChange={onLanguages} />
         </Row>
+        {status.languages.some((code) => code !== "en") && (
+          <Row Icon={LettersIcon} title="Write in English letters" body={lettersExample(status.languages)}>
+            <Switch label="Write in English letters" on={status.english_letters} onChange={props.onEnglishLetters} />
+          </Row>
+        )}
         <Row
           Icon={MicIcon}
           title="Microphone"
@@ -128,10 +135,23 @@ export function Settings(props: Props) {
       </Group>
 
       <p className="about">
-        Utter 0.1.0 · Speech recognition by whisper.cpp · Nothing you say leaves this Mac
+        Utter 0.1.0 · Speech recognition by NVIDIA Parakeet and AI4Bharat · Nothing you say leaves this Mac
       </p>
     </div>
   );
+}
+
+/** What "English letters" does, shown in the first Indian language you
+ *  speak (Malayalam and Hindi have their own example). */
+function lettersExample(languages: string[]): string {
+  const indian = languages.find((code) => code !== "en");
+  const example =
+    indian === "ml"
+      ? "ഞാൻ നാളെ വരാം becomes “Njan nale varam”"
+      : indian === "hi" || indian === "mai" || indian === "ne"
+        ? "मैं कल आऊँगा becomes “Main kal aaunga”"
+        : "your words are spelled the way you'd text them";
+  return `Type Indian languages the way you text them: ${example}. Only the letters change, not the language.`;
 }
 
 /** Which microphone to record from. A chosen mic that isn't connected

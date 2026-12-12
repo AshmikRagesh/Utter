@@ -77,7 +77,7 @@ left, so a one-minute dictation is ready about as fast as a short one.
 ### Languages
 
 English and all 22 official Indian languages are built in: no language downloads, no choices.
-On first launch Utter downloads its models once (about 1.3 GB, plus 1.1 GB for smart formatting
+On first launch Utter downloads its models once (about 1.35 GB, plus 1.1 GB for smart formatting
 without Apple Intelligence) behind one progress bar; after that it's fully offline. Models from
 earlier versions (Whisper, per-language packs, Qwen3 4B) are deleted, about 4.5 GB.
 
@@ -92,7 +92,15 @@ earlier versions (Whisper, per-language packs, Qwen3 4B) are deleted, about 4.5 
 Add the languages you speak in Settings (English by default). With several, each model writes the
 piece down and the surest wins: a model hearing its own language is far surer than one hearing
 another. On 225 FLEURS pieces of 6 s (English, Malayalam, Hindi, Nepali, Tamil) it picked right 224
-times. Only the models your languages need are loaded (`transcribe.rs`).
+times. Only the models your languages need are loaded (`transcribe.rs`). Short bits of Indian English
+can sound surer to the Indian model (it writes them in Hindi or Malayalam letters), so an Indian
+language must beat English by 0.15, and each committed piece is checked again (no lock-in).
+
+- **English letters** (Settings, off by default): Indian languages typed the way people text them,
+  ഞാൻ നാളെ വരാം → "Njan nale varam" (`xlit.rs`). AI4Bharat's IndicXlit, 46 MB, read straight from
+  CTranslate2's model.bin and run with Accelerate, about a millisecond a word. A table of everyday
+  words and casual-spelling rules fix its formal spellings ("kyaa" → "kya", कल "cull" → "kal"), and
+  English words said in Indian speech keep their English spelling ("meeting", "school").
 
 Both run on the CPU through ONNX Runtime: a 10 s piece takes about 0.2–0.4 s on an M-series Mac,
 and Utter uses about 1.7 GB of memory with both loaded.
@@ -280,4 +288,6 @@ the 600M model's int8 copy by
 [yashwork-byte](https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx) (MIT), run with
 [ONNX Runtime](https://onnxruntime.ai) (MIT) through `ort`. English by NVIDIA
 [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) (CC-BY-4.0), ONNX export by
-[istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx).
+[istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx). English letters:
+[AI4Bharat IndicXlit](https://github.com/AI4Bharat/IndicXlit) (MIT), CTranslate2 copy by
+[Singla0009](https://huggingface.co/Singla0009/all-indic-transliteration) (MIT).
