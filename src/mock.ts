@@ -39,7 +39,8 @@ let status: Status = {
   model_ready: !params.has("setup"),
   model_loading: false,
   history: sampleHistory(),
-  languages: params.has("empty") || params.has("setup") ? ["en"] : ["en", "ml"],
+  languages: ["en", "hi", "bn", "ta", "te", "kn", "ml", "gu", "pa", "or"],
+  added_languages: params.has("empty") || params.has("setup") ? [] : ["mr"],
   vocabulary: "Utter, Figma, Priya, Tauri",
   accessibility: !params.has("setup"),
   microphone: params.has("setup") ? "not_asked" : "allowed",
@@ -72,7 +73,7 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
     case "get_status":
       return { ...status, history: [...status.history] };
     case "set_languages":
-      status = { ...status, languages: args?.languages as string[] };
+      status = { ...status, added_languages: args?.languages as string[] };
       return;
     case "set_vocabulary":
       status = { ...status, vocabulary: String(args?.vocabulary) };

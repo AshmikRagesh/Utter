@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
-import { LanguagePicker } from "./Languages";
+import { LanguagePicker, languagesBody } from "./Languages";
 import {
+  automaticNames,
   fnConflict,
   handsFreeLabel,
   keyLabel,
@@ -52,15 +53,13 @@ export function Settings(props: Props) {
         <Row
           Icon={GlobeIcon}
           title="Languages"
-          body="All 22 Indian languages and English are already on your Mac. Add only the ones you speak: Utter tells them apart as you talk, and fewer means fewer mix-ups."
+          body={languagesBody(automaticNames())}
         >
-          <LanguagePicker value={status.languages} onChange={onLanguages} />
+          <LanguagePicker value={status.added_languages} onChange={onLanguages} />
         </Row>
-        {status.languages.some((code) => code !== "en") && (
-          <Row Icon={LettersIcon} title="Write in English letters" body={lettersExample(status.languages)}>
-            <Switch label="Write in English letters" on={status.english_letters} onChange={props.onEnglishLetters} />
-          </Row>
-        )}
+        <Row Icon={LettersIcon} title="Write in English letters" body={LETTERS_BODY}>
+          <Switch label="Write in English letters" on={status.english_letters} onChange={props.onEnglishLetters} />
+        </Row>
         <Row
           Icon={MicIcon}
           title="Microphone"
@@ -141,18 +140,9 @@ export function Settings(props: Props) {
   );
 }
 
-/** What "English letters" does, shown in the first Indian language you
- *  speak (Malayalam and Hindi have their own example). */
-function lettersExample(languages: string[]): string {
-  const indian = languages.find((code) => code !== "en");
-  const example =
-    indian === "ml"
-      ? "ഞാൻ നാളെ വരാം becomes “Njan nale varam”"
-      : indian === "hi" || indian === "mai" || indian === "ne"
-        ? "मैं कल आऊँगा becomes “Main kal aaunga”"
-        : "your words are spelled the way you'd text them";
-  return `Type Indian languages the way you text them: ${example}. Only the letters change, not the language.`;
-}
+/** What "English letters" does. */
+const LETTERS_BODY =
+  "Type Indian languages the way you text them: ഞാൻ നാളെ വരാം becomes “Njan nale varam”. Only the letters change, not the language.";
 
 /** Which microphone to record from. A chosen mic that isn't connected
  *  right now is still listed, so the choice isn't lost. */

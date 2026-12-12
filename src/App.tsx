@@ -158,7 +158,7 @@ export default function App() {
   };
 
   const setLanguages = (languages: string[]) => {
-    setStatus((s) => s && { ...s, languages });
+    setStatus((s) => s && { ...s, added_languages: languages });
     call("set_languages", { languages });
   };
 

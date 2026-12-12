@@ -114,8 +114,12 @@ impl LegacyHotkey {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    /// The languages you speak, as language codes ("en", "ml", "hi"). Empty:
-    /// any language, detected each time.
+    /// Languages you added on top of the automatic ones
+    /// (`transcribe::AUTOMATIC`), as codes ("ur", "mr").
+    added_languages: Option<Vec<String>>,
+    /// Before Automatic: the languages you picked. Only the ones Automatic
+    /// doesn't cover are kept, as added languages.
+    #[serde(skip_serializing)]
     languages: Option<Vec<String>>,
     /// Before languages: one language, or "auto".
     #[serde(skip_serializing)]
@@ -141,6 +145,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            added_languages: None,
             languages: None,
             language: None,
             vocabulary: String::new(),
@@ -156,19 +161,18 @@ impl Default for Settings {
 }
 
 impl Settings {
-    fn languages(&self) -> Vec<String> {
-        // Utter writes English and the 22 Indian languages; English when
-        // nothing (else) is chosen.
+    /// The languages you added to the automatic ones.
+    fn added_languages(&self) -> Vec<String> {
+        if let Some(added) = &self.added_languages {
+            return transcribe::added(added);
+        }
+        // From before Automatic: what you picked that it doesn't cover.
         let chosen = match (&self.languages, self.language.as_deref()) {
             (Some(languages), _) => languages.clone(),
             (None, Some(code)) => vec![code.to_string()],
             (None, None) => Vec::new(),
         };
-        let mut languages: Vec<String> = chosen.into_iter().filter(|c| transcribe::supported(c)).collect();
-        if languages.is_empty() {
-            languages.push("en".into());
-        }
-        languages
+        transcribe::added(&chosen)
     }
 
     fn shortcuts(&self) -> Shortcuts {
@@ -188,7 +192,9 @@ struct AppState {
     engine: transcribe::Engine,
     vad: vad::Vad,
     history: Mutex<Vec<Entry>>,
+    /// The languages listened for: the automatic ones and `added_languages`.
     languages: Mutex<Vec<String>>,
+    added_languages: Mutex<Vec<String>>,
     vocabulary: Mutex<String>,
     shortcuts: Mutex<Shortcuts>,
     replacements: Mutex<Vec<cleanup::Replacement>>,
@@ -207,6 +213,7 @@ struct Status {
     model_loading: bool,
     history: Vec<Entry>,
     languages: Vec<String>,
+    added_languages: Vec<String>,
     vocabulary: String,
     accessibility: bool,
     microphone: notch::MicAccess,
@@ -583,6 +590,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         model_loading: *state.model_loading.lock().unwrap(),
         history: state.history.lock().unwrap().clone(),
         languages,
+        added_languages: state.added_languages.lock().unwrap().clone(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         accessibility: notch::accessibility_granted(),
         microphone: notch::microphone(),
@@ -658,11 +666,12 @@ fn download_missing(app: &AppHandle) {
 }
 
 #[tauri::command]
+/// `languages`: the ones you added to the automatic languages.
 fn set_languages(app: AppHandle, state: State<AppState>, languages: Vec<String>) {
-    let mut languages: Vec<String> = languages.into_iter().filter(|c| transcribe::supported(c)).collect();
-    if languages.is_empty() {
-        languages.push("en".into());
-    }
+    let added = transcribe::added(&languages);
+    log!("added languages: {}", added.join(", "));
+    let languages = transcribe::with_automatic(&added);
+    *state.added_languages.lock().unwrap() = added;
     *state.languages.lock().unwrap() = languages.clone();
     save_settings(&app, &state);
     // Load what the new languages need, and free what they don't.
@@ -714,7 +723,8 @@ fn tray_tooltip(shortcuts: &Shortcuts) -> String {
 
 fn save_settings(app: &AppHandle, state: &AppState) {
     let settings = Settings {
-        languages: Some(state.languages.lock().unwrap().clone()),
+        added_languages: Some(state.added_languages.lock().unwrap().clone()),
+        languages: None,
         language: None,
         vocabulary: state.vocabulary.lock().unwrap().clone(),
         shortcuts: Some(state.shortcuts.lock().unwrap().clone()),
@@ -836,7 +846,8 @@ pub fn run() {
             engine: transcribe::Engine::default(),
             vad: vad::Vad::default(),
             history: Mutex::new(Vec::new()),
-            languages: Mutex::new(Vec::new()),
+            languages: Mutex::new(transcribe::with_automatic(&[])),
+            added_languages: Mutex::new(Vec::new()),
             vocabulary: Mutex::new(String::new()),
             shortcuts: Mutex::new(Shortcuts::default()),
             replacements: Mutex::new(Vec::new()),
@@ -857,7 +868,9 @@ pub fn run() {
                 }
                 if let Some(settings) = store::load::<Settings>(app.handle(), store::SETTINGS) {
                     *state.shortcuts.lock().unwrap() = settings.shortcuts();
-                    *state.languages.lock().unwrap() = settings.languages();
+                    let added = settings.added_languages();
+                    *state.languages.lock().unwrap() = transcribe::with_automatic(&added);
+                    *state.added_languages.lock().unwrap() = added;
                     *state.vocabulary.lock().unwrap() = settings.vocabulary;
                     *state.replacements.lock().unwrap() = settings.replacements;
                     *state.microphone.lock().unwrap() = settings.microphone;

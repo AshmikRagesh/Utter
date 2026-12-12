@@ -15,8 +15,10 @@ export type Status = {
   model_ready: boolean;
   model_loading: boolean;
   history: Entry[];
-  /** Codes of the languages you speak (English and the 22 Indian ones); never empty. */
+  /** Codes of the languages Utter listens for: the automatic ones and those you added. */
   languages: string[];
+  /** Languages you added on top of the automatic ones (AUTOMATIC). */
+  added_languages: string[];
   vocabulary: string;
   accessibility: boolean;
   microphone: "not_asked" | "denied" | "allowed";
@@ -116,6 +118,15 @@ export const TYPING_WPM = 40;
 
 export function languageName(code: string): string {
   return LANGUAGES.find(([c]) => c === code)?.[1] ?? code;
+}
+
+/** What Utter listens for with no setup (transcribe::AUTOMATIC in Rust). */
+export const AUTOMATIC = ["en", "hi", "bn", "ta", "te", "kn", "ml", "gu", "pa", "or"];
+
+/** The automatic languages, for a sentence: "Hindi, Bengali, … and Odia". */
+export function automaticNames(): string {
+  const names = AUTOMATIC.filter((c) => c !== "en").map(languageName);
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
 /** The languages Utter writes: English and the 22 official Indian languages. */

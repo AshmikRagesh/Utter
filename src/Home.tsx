@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call } from "./api";
-import { LanguagePicker } from "./Languages";
+import { LanguagePicker, languagesBody } from "./Languages";
 import {
+  automaticNames,
   computeStats,
   compact,
   dayKey,
@@ -199,8 +200,8 @@ function Setup({ status, download, onDownload, onLanguages }: Props) {
       done: true,
       Icon: GlobeIcon,
       title: "The languages you speak",
-      body: "All 22 Indian languages and English are already on your Mac. Add only the ones you speak: Utter tells them apart as you talk, and fewer means fewer mix-ups.",
-      extra: <LanguagePicker value={status.languages} onChange={onLanguages} />,
+      body: languagesBody(automaticNames()),
+      extra: <LanguagePicker value={status.added_languages} onChange={onLanguages} />,
     },
     {
       key: "mic",

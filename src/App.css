@@ -1552,6 +1552,11 @@ kbd {
   animation: page-in 0.2s var(--ease) both;
 }
 
+.lang.auto {
+  padding-right: 11px;
+  color: var(--ink-2);
+}
+
 .lang.any {
   padding-right: 11px;
   color: var(--ink-3);
