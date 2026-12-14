@@ -2132,8 +2132,9 @@ kbd {
 
 /* ---------- modern pass ----------
    The window is macOS Liquid Glass (tauri.conf.json): the sidebar sits on
-   the glass, the content floats on it as one soft, rounded sheet. Controls
-   are capsules; fields are tall, soft and borderless until focused. */
+   the glass, the content floats on it as one soft, rounded sheet. Buttons
+   and fields are rounded rectangles; fields are soft and borderless until
+   focused. */
 
 :root {
   --r-sheet: 22px;
@@ -2196,11 +2197,11 @@ html.web {
   border-radius: 12px;
 }
 
-/* Buttons: capsules */
+/* Buttons: rounded rectangles, a touch softer */
 .btn {
   height: 34px;
   padding: 0 16px;
-  border-radius: 999px;
+  border-radius: 10px;
   border: 0;
   background: var(--field);
   box-shadow: var(--sheen);
@@ -2218,7 +2219,7 @@ html.web {
 }
 
 .icon-btn {
-  border-radius: 999px;
+  border-radius: 9px;
 }
 
 /* Fields: tall, soft, no border until focused */
@@ -2277,11 +2278,11 @@ html.web {
   padding: 0 14px;
 }
 
-/* Chips and language tags: capsules */
+/* Language tags */
 .lang,
 .lang-add {
   height: 30px;
-  border-radius: 999px;
+  border-radius: 10px;
 }
 
 .lang {
@@ -2296,7 +2297,7 @@ html.web {
 }
 
 .lang button {
-  border-radius: 999px;
+  border-radius: 7px;
 }
 
 .lang-add {
@@ -2345,7 +2346,7 @@ html.web {
 }
 
 .toast {
-  border-radius: 999px;
+  border-radius: 14px;
   backdrop-filter: blur(30px) saturate(180%);
   -webkit-backdrop-filter: blur(30px) saturate(180%);
 }
@@ -2356,5 +2357,5 @@ kbd {
 
 .search input {
   height: 34px;
-  border-radius: 999px;
+  border-radius: var(--r-field);
 }
