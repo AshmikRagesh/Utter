@@ -1176,30 +1176,72 @@ kbd {
 }
 
 .week {
-  padding: 14px 16px 12px;
+  padding: 16px 16px 12px;
 }
 
 .week-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  display: grid;
+  gap: 2px;
 }
 
 .week-head h3 {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
 }
 
-.week-head span {
+.week-total {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-total small {
+  margin-left: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.week-change {
   font-size: 12px;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
 
+.week-change.up {
+  color: var(--ink-2);
+}
+
 .week-plot {
-  margin-top: 14px;
+  position: relative;
+  margin-top: 16px;
   display: grid;
   grid-template-columns: repeat(7, 1fr);
+}
+
+/* Average of the days you talked: a quiet dashed line across the plot. */
+.week-avg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed rgba(235, 235, 245, 0.18);
+  pointer-events: none;
+  z-index: 1;
+  transform: translateY(1px);
+  transition: bottom 0.6s var(--ease);
+}
+
+.week-avg span {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  font-size: 10px;
+  color: var(--ink-4);
 }
 
 .week-col {
@@ -1207,52 +1249,72 @@ kbd {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  cursor: default;
 }
 
 .week-slot {
+  position: relative;
   width: 100%;
-  height: 56px;
+  height: 64px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  border-bottom: 1px solid var(--line-strong);
+  border-radius: 6px;
+  transition: background 0.15s;
+}
+
+/* Hit target: the whole column lights up faintly on hover. */
+.week-col.hover .week-slot {
+  background: rgba(255, 255, 255, 0.035);
 }
 
 .week-bar {
-  width: 16px;
-  border-radius: 4px 4px 0 0;
-  background: rgba(235, 235, 245, 0.4);
+  width: min(18px, calc(100% - 6px));
+  border-radius: 4px 4px 1px 1px;
+  background: rgba(235, 235, 245, 0.26);
   transition:
     height 0.6s var(--ease),
     background 0.15s;
 }
 
+.week-col.zero .week-bar {
+  width: 6px;
+  border-radius: 2px;
+  background: rgba(235, 235, 245, 0.12);
+}
+
 .week-col.hover .week-bar {
-  background: rgba(235, 235, 245, 0.6);
+  background: rgba(235, 235, 245, 0.45);
 }
 
 .week-col.today .week-bar {
-  background: var(--accent);
+  background: linear-gradient(180deg, #8fdfff, var(--accent));
+  box-shadow: 0 0 12px rgba(100, 210, 255, 0.25);
 }
 
-.week-col.today.hover .week-bar {
-  background: #9be3ff;
+.week-col.today.zero .week-bar {
+  background: rgba(100, 210, 255, 0.35);
+  box-shadow: none;
 }
 
 .week-day {
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--ink-4);
+}
+
+.week-col.hover .week-day {
+  color: var(--ink-2);
 }
 
 .week-col.today .week-day {
-  color: var(--ink);
+  color: var(--accent);
   font-weight: 600;
 }
 
 .week-tip {
   position: absolute;
-  bottom: calc(100% - 8px);
+  bottom: calc(100% + 4px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;

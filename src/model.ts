@@ -223,6 +223,8 @@ export type Stats = {
   talkedToday: boolean;
   /** Words per day for the last 7 days, oldest first; the last one is today. */
   week: { day: number; words: number }[];
+  /** Words in the 7 days before `week`, to compare against. */
+  lastWeekWords: number;
 };
 
 export function computeStats(history: Entry[], now = Date.now()): Stats {
@@ -268,8 +270,12 @@ export function computeStats(history: Entry[], now = Date.now()): Stats {
     return { day, words: perDay.get(dayKey(day)) ?? 0 };
   });
 
+  let lastWeekWords = 0;
+  for (let i = 7; i < 14; i++) lastWeekWords += perDay.get(dayKey(addDays(today, -i))) ?? 0;
+
   return {
     words,
+    lastWeekWords,
     wordsToday: perDay.get(dayKey(today)) ?? 0,
     wpm,
     savedMinutes,

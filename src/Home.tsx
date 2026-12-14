@@ -80,7 +80,7 @@ export function Home(props: Props) {
         </div>
         <aside className="home-side" aria-label="Your stats">
           <StatsCard stats={stats} />
-          <WeekChart week={stats.week} />
+          <WeekChart week={stats.week} lastWeekWords={stats.lastWeekWords} />
         </aside>
       </div>
     </>
@@ -493,37 +493,60 @@ function Stat(props: { Icon: typeof TextIcon; label: string; value: string; unit
   );
 }
 
-const BAR_AREA = 56;
+const BAR_AREA = 64;
 
-function WeekChart({ week }: { week: Stats["week"] }) {
+function WeekChart({ week, lastWeekWords }: { week: Stats["week"]; lastWeekWords: number }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...week.map((d) => d.words));
   const total = week.reduce((sum, d) => sum + d.words, 0);
+  const activeDays = week.filter((d) => d.words > 0).length;
+  const average = activeDays ? total / activeDays : 0;
   const longDay = (ms: number) => new Date(ms).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+  const change = lastWeekWords > 0 ? Math.round(((total - lastWeekWords) / lastWeekWords) * 100) : null;
+  const caption =
+    total === 0
+      ? "Nothing yet this week"
+      : change === null
+        ? `${activeDays} of 7 days`
+        : change === 0
+          ? "Same as the week before"
+          : change >= 100
+            ? `${(total / lastWeekWords).toFixed(1)}× the week before`
+            : `${change > 0 ? "↑" : "↓"} ${Math.abs(change)}% vs the week before`;
+  const avgY = Math.round((average / max) * BAR_AREA);
 
   return (
     <section className="card week">
       <div className="week-head">
         <h3>Last 7 days</h3>
-        <span>{total.toLocaleString()} words</span>
+        <div className="week-total">
+          {compact(total)}
+          <small>words</small>
+        </div>
+        <span className={`week-change${change !== null && change > 0 ? " up" : ""}`}>{caption}</span>
       </div>
       <div className="week-plot" onMouseLeave={() => setHover(null)}>
+        {activeDays > 1 && (
+          <div className="week-avg" style={{ bottom: avgY }} aria-hidden>
+            <span>avg</span>
+          </div>
+        )}
         {week.map((d, i) => {
           const h = d.words ? Math.max(4, Math.round((d.words / max) * BAR_AREA)) : 0;
           return (
             <div
               key={d.day}
-              className={`week-col${i === 6 ? " today" : ""}${hover === i ? " hover" : ""}`}
+              className={`week-col${i === 6 ? " today" : ""}${hover === i ? " hover" : ""}${d.words ? "" : " zero"}`}
               onMouseEnter={() => setHover(i)}
               aria-hidden
             >
               <div className="week-slot">
-                <div className="week-bar" style={{ height: h }} />
+                <div className="week-bar" style={{ height: h || 2 }} />
               </div>
               <span className="week-day">{new Date(d.day).toLocaleDateString([], { weekday: "narrow" })}</span>
               {hover === i && (
                 <div className="week-tip">
-                  <strong>{d.words.toLocaleString()} words</strong>
+                  <strong>{d.words ? `${d.words.toLocaleString()} words` : "No dictation"}</strong>
                   <span>{i === 6 ? "Today" : longDay(d.day)}</span>
                 </div>
               )}
