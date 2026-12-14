@@ -49,6 +49,33 @@ struct Entry {
     took_ms: u64,
 }
 
+/// What the stats on Home count, per dictation. Kept for good: clearing or
+/// trimming history doesn't change your totals or streaks.
+#[derive(Clone, Serialize, Deserialize)]
+struct Tally {
+    at_ms: u64,
+    words: u32,
+    audio_seconds: f32,
+}
+
+impl Tally {
+    fn of(entry: &Entry) -> Self {
+        Self { at_ms: entry.at_ms, words: word_count(&entry.text), audio_seconds: entry.audio_seconds }
+    }
+}
+
+/// Words as Home counts them (`wordCount` in model.ts): sound labels from
+/// early versions ("*whistling*", "[music]") aren't words.
+fn word_count(text: &str) -> u32 {
+    text.split_whitespace()
+        .filter(|w| {
+            let starred = w.len() > 2 && w.starts_with('*') && w.ends_with('*');
+            let bracketed = w.len() > 2 && w.starts_with('[') && w.ends_with(']');
+            !starred && !bracketed
+        })
+        .count() as u32
+}
+
 /// The mic opens on a background thread, so a stop can arrive while it's
 /// still starting; `Starting` remembers that.
 enum Rec {
@@ -192,6 +219,7 @@ struct AppState {
     engine: transcribe::Engine,
     vad: vad::Vad,
     history: Mutex<Vec<Entry>>,
+    tally: Mutex<Vec<Tally>>,
     /// The languages listened for: the automatic ones and `added_languages`.
     languages: Mutex<Vec<String>>,
     added_languages: Mutex<Vec<String>>,
@@ -212,6 +240,7 @@ struct Status {
     model_ready: bool,
     model_loading: bool,
     history: Vec<Entry>,
+    tally: Vec<Tally>,
     languages: Vec<String>,
     added_languages: Vec<String>,
     vocabulary: String,
@@ -528,6 +557,10 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             history.truncate(MAX_HISTORY);
             store::save(app(), store::HISTORY, &*history);
             drop(history);
+            let mut tally = state.tally.lock().unwrap();
+            tally.push(Tally::of(&entry));
+            store::save(app(), store::TALLY, &*tally);
+            drop(tally);
             let _ = app().emit("transcript", entry);
         }
         set_phase(Phase::Idle);
@@ -589,6 +622,7 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
         model_ready: state.engine.is_loaded(&languages),
         model_loading: *state.model_loading.lock().unwrap(),
         history: state.history.lock().unwrap().clone(),
+        tally: state.tally.lock().unwrap().clone(),
         languages,
         added_languages: state.added_languages.lock().unwrap().clone(),
         vocabulary: state.vocabulary.lock().unwrap().clone(),
@@ -940,6 +974,7 @@ pub fn run() {
             engine: transcribe::Engine::default(),
             vad: vad::Vad::default(),
             history: Mutex::new(Vec::new()),
+            tally: Mutex::new(Vec::new()),
             languages: Mutex::new(transcribe::with_automatic(&[])),
             added_languages: Mutex::new(Vec::new()),
             vocabulary: Mutex::new(String::new()),
@@ -960,6 +995,19 @@ pub fn run() {
                     log!("loaded {} dictations", history.len());
                     *state.history.lock().unwrap() = history;
                 }
+                let tally = match store::load::<Vec<Tally>>(app.handle(), store::TALLY) {
+                    Some(tally) => tally,
+                    None => {
+                        // First launch with lifetime stats: start them from
+                        // the history there is.
+                        let mut tally: Vec<Tally> = state.history.lock().unwrap().iter().map(Tally::of).collect();
+                        tally.sort_by_key(|t| t.at_ms);
+                        store::save(app.handle(), store::TALLY, &tally);
+                        log!("lifetime stats started from {} dictations", tally.len());
+                        tally
+                    }
+                };
+                *state.tally.lock().unwrap() = tally;
                 if let Some(settings) = store::load::<Settings>(app.handle(), store::SETTINGS) {
                     *state.shortcuts.lock().unwrap() = settings.shortcuts();
                     let added = settings.added_languages();
@@ -1029,4 +1077,16 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod stats_tests {
+    #[test]
+    fn counts_words_like_home_does() {
+        assert_eq!(super::word_count("Hello there, how are you?"), 5);
+        assert_eq!(super::word_count("*whistling*"), 0);
+        assert_eq!(super::word_count("ok [music] fine"), 2);
+        assert_eq!(super::word_count("ഞാൻ നാളെ വരാം"), 3);
+        assert_eq!(super::word_count("  "), 0);
+    }
 }

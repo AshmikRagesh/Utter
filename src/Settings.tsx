@@ -111,7 +111,7 @@ export function Settings(props: Props) {
         </Row>
         {confirming && (
           <p className="confirm-note" role="alert">
-            This deletes all {count.toLocaleString()} dictations from this Mac. You can't undo it.
+            This deletes all {count.toLocaleString()} dictations from this Mac. You can't undo it. Your stats on Home stay.
           </p>
         )}
       </Group>

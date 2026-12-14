@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, on } from "./api";
-import { fnConflict, setupNeeded, type Entry, type Shortcuts, type Status, type Replacement } from "./model";
+import { fnConflict, setupNeeded, tallyOf, type Entry, type Shortcuts, type Status, type Replacement } from "./model";
 import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
@@ -61,7 +61,10 @@ export default function App() {
   useEffect(() => {
     refresh();
     const unlisten = [
-      on<Entry>("transcript", (entry) => setHistory((h) => [entry, ...h])),
+      on<Entry>("transcript", (entry) => {
+        setHistory((h) => [entry, ...h]);
+        setStatus((s) => s && { ...s, tally: [...s.tally, tallyOf(entry)] });
+      }),
       // Utter downloads its models on its own at first launch.
       on<{ downloaded: number; total: number }>("download-progress", (p) => {
         if (p.total && p.downloaded >= p.total) {

@@ -1,6 +1,6 @@
 // Sample data for previewing the window in a browser. Never used inside the app.
 // Add ?setup to the URL to see the setup checklist, ?empty for a new user.
-import { DEFAULT_SHORTCUTS, type Entry, type Status } from "./model";
+import { DEFAULT_SHORTCUTS, tallyOf, type Entry, type Status } from "./model";
 
 const params = new URLSearchParams(location.search);
 const minute = 60_000;
@@ -39,6 +39,7 @@ let status: Status = {
   model_ready: !params.has("setup"),
   model_loading: false,
   history: sampleHistory(),
+  tally: sampleHistory().map(tallyOf),
   languages: ["en", "hi", "bn", "ta", "te", "kn", "ml", "gu", "pa", "or"],
   added_languages: params.has("empty") || params.has("setup") ? [] : ["mr"],
   vocabulary: "Utter, Figma, Priya, Tauri",

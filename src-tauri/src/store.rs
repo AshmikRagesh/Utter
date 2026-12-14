@@ -8,6 +8,8 @@ use tauri::{AppHandle, Manager};
 
 pub const HISTORY: &str = "history.json";
 pub const SETTINGS: &str = "settings.json";
+/// Lifetime stats: one small record per dictation, kept when history is cleared.
+pub const TALLY: &str = "tally.json";
 
 fn path(app: &AppHandle, name: &str) -> Option<PathBuf> {
     let dir = app.path().app_data_dir().ok()?;

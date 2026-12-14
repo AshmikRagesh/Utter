@@ -47,7 +47,8 @@ const TIP_KEY = "utter.tip.dismissed";
 
 export function Home(props: Props) {
   const { status, history, onRemove } = props;
-  const stats = useMemo(() => computeStats(history), [history]);
+  // Lifetime totals: clearing history doesn't reset them.
+  const stats = useMemo(() => computeStats(status.tally), [status.tally]);
   const [tipOpen, setTipOpen] = useState(() => localStorage.getItem(TIP_KEY) !== "1");
   const setupNeeded = needsSetup(status);
   const talkKey = keyLabel(status);

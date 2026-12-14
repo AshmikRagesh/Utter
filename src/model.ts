@@ -9,12 +9,25 @@ export type Entry = {
   took_ms: number;
 };
 
+/** One dictation, as the stats count it. Kept when history is cleared. */
+export type Tally = {
+  at_ms: number;
+  words: number;
+  audio_seconds: number;
+};
+
+export function tallyOf(e: Entry): Tally {
+  return { at_ms: e.at_ms, words: wordCount(e.text), audio_seconds: e.audio_seconds };
+}
+
 export type Status = {
   phase: Phase;
   model_downloaded: boolean;
   model_ready: boolean;
   model_loading: boolean;
   history: Entry[];
+  /** Every dictation ever, for the stats (see Tally). */
+  tally: Tally[];
   /** Codes of the languages Utter listens for: the automatic ones and those you added. */
   languages: string[];
   /** Languages you added on top of the automatic ones (AUTOMATIC). */
@@ -227,12 +240,12 @@ export type Stats = {
   lastWeekWords: number;
 };
 
-export function computeStats(history: Entry[], now = Date.now()): Stats {
+export function computeStats(tally: Tally[], now = Date.now()): Stats {
   let words = 0;
   let seconds = 0;
   const perDay = new Map<string, number>();
-  for (const e of history) {
-    const w = wordCount(e.text);
+  for (const e of tally) {
+    const w = e.words;
     words += w;
     seconds += e.audio_seconds;
     const key = dayKey(e.at_ms);
