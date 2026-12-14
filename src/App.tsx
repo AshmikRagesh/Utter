@@ -30,6 +30,8 @@ export default function App() {
   const [history, setHistory] = useState<Entry[]>([]);
   const [page, setPage] = useState<Page>("home");
   const [download, setDownload] = useState<number | null>(null);
+  /** Why the last download stopped, in words (no space, no internet). */
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const pendingDeletes = useRef(new Map<number, number>());
@@ -67,7 +69,8 @@ export default function App() {
           setDownload(p.total ? p.downloaded / p.total : 0);
         }
       }),
-      on<string>("download-failed", () => {
+      on<string>("download-failed", (message) => {
+        setDownloadError(message);
         setDownload(null);
         refresh();
       }),
@@ -106,10 +109,11 @@ export default function App() {
 
   const startDownload = async () => {
     setDownload(0);
+    setDownloadError(null);
     try {
       await call("download_model");
     } catch (e) {
-      showToast({ text: `The download stopped: ${e}. Check your connection and try again.`, tone: "error" });
+      setDownloadError(String(e));
     } finally {
       setDownload(null);
       refresh();
@@ -233,6 +237,7 @@ export default function App() {
                   status={status}
                   history={visible}
                   download={download}
+                  downloadError={downloadError}
                   onDownload={startDownload}
                   onLanguages={setLanguages}
                   onRemove={remove}

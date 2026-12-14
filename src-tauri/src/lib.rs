@@ -536,7 +536,7 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
 
 // ---------- model ----------
 
-fn load_model_in_background(app: &AppHandle) {
+pub(crate) fn load_model_in_background(app: &AppHandle) {
     if !model::installed() {
         return;
     }
@@ -771,6 +771,45 @@ fn open_url(url: &str) {
     let _ = std::process::Command::new("open").arg(url).spawn();
 }
 
+/// Puts what's needed to look into a problem on the clipboard: this Mac,
+/// Utter's settings that matter, and the last of its log (timings and
+/// steps, never what you said). Returns how many lines of log it copied.
+#[tauri::command]
+fn copy_diagnostics(app: AppHandle, state: State<AppState>) -> Result<usize, String> {
+    let run = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let memory_gb = run("sysctl", &["-n", "hw.memsize"]).parse::<f64>().unwrap_or(0.0) / 1e9;
+    let log = std::fs::read_to_string(log::path()).unwrap_or_default();
+    let lines: Vec<&str> = log.lines().collect();
+    let tail = &lines[lines.len().saturating_sub(400)..];
+    let report = format!(
+        "Utter {}\nmacOS {} ({})\n{}, {:.0} GB memory\nModels downloaded: {}, speech ready: {}\nLanguages: {}\nEnglish letters: {}\nMicrophone: {}\nSmart formatting: {}\n\n--- log (last {} lines) ---\n{}\n",
+        app.package_info().version,
+        run("sw_vers", &["-productVersion"]),
+        run("uname", &["-m"]),
+        run("sysctl", &["-n", "machdep.cpu.brand_string"]),
+        memory_gb,
+        model::all_installed(&app),
+        state.engine.is_loaded(&state.languages.lock().unwrap().clone()),
+        state.languages.lock().unwrap().join(", "),
+        state.english_letters(),
+        state.microphone.lock().unwrap(),
+        if formatter::apple_available() { "Apple Intelligence" } else if model::format_model(&app).is_some() { "Qwen3 1.7B" } else { "not downloaded" },
+        tail.len(),
+        tail.join("\n"),
+    );
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard.set_text(report).map_err(|e| e.to_string())?;
+    log!("[ui] copied diagnostics");
+    Ok(tail.len())
+}
+
 /// Where "Press 🌐 key to" lives, so fn can be left to Utter.
 #[tauri::command]
 fn open_keyboard_settings() {
@@ -918,6 +957,7 @@ pub fn run() {
             clear_history,
             open_accessibility_settings,
             open_keyboard_settings,
+            copy_diagnostics,
             allow_microphone
         ])
         .build(tauri::generate_context!())

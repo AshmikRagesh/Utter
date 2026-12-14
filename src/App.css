@@ -1795,6 +1795,17 @@ kbd {
   color: var(--ink-4);
 }
 
+.about p {
+  margin: 0;
+}
+
+.about .credits {
+  margin: 8px auto 0;
+  max-width: 560px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 /* ---------- toast ---------- */
 
 .toast {

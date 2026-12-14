@@ -102,6 +102,7 @@ pub async fn download(app: &AppHandle) -> Result<()> {
     }
     let total: u64 = wanted.iter().map(|(_, _, size)| size).sum();
     let mut done: u64 = wanted.iter().filter(|(_, dest, _)| dest.exists()).map(|(_, _, size)| size).sum();
+    check_space(&models_dir(app), total - done)?;
     for (url, dest, size) in wanted {
         if dest.exists() {
             continue;
@@ -112,9 +113,40 @@ pub async fn download(app: &AppHandle) -> Result<()> {
         })
         .await?;
         done += size;
+        // The speech models come first: you can talk as soon as they're
+        // here, while English letters and smart formatting finish.
+        if installed() {
+            crate::load_model_in_background(app);
+        }
     }
     let _ = app.emit("download-progress", Progress { downloaded: total, total });
     Ok(())
+}
+
+/// Stops before a download that can't fit, with room to spare for the
+/// partial file and the Mac itself.
+fn check_space(dir: &std::path::Path, needed: u64) -> Result<()> {
+    if needed == 0 {
+        return Ok(());
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let free = std::process::Command::new("df")
+        .args(["-k"])
+        .arg(dir)
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|text| text.lines().nth(1).and_then(|line| line.split_whitespace().nth(3)?.parse::<u64>().ok()))
+        .map(|kb| kb * 1024);
+    let spare = 500 * 1024 * 1024;
+    match free {
+        Some(free) if free < needed + spare => Err(anyhow!(
+            "Utter needs {:.1} GB free to download its models, and this Mac has {:.1} GB. Free up some space, then try again.",
+            (needed + spare) as f64 / 1e9,
+            free as f64 / 1e9
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Files being downloaded now: the setup screen and the launch check
@@ -134,18 +166,56 @@ async fn download_file(_app: &AppHandle, url: &str, dest: &std::path::Path, emit
     result
 }
 
+/// Tries a few times, carrying on from where a broken download stopped:
+/// a dropped Wi-Fi mustn't mean starting 700 MB over.
 async fn download_once(url: &str, dest: &std::path::Path, emit: impl Fn(Progress)) -> Result<PathBuf> {
+    let mut last = anyhow!("The download didn't start.");
+    for attempt in 0..4 {
+        if attempt > 0 {
+            let wait = [0, 2, 5, 10][attempt];
+            crate::log!("download: retrying in {wait} s ({last:#})");
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+        }
+        match download_part(url, dest, &emit).await {
+            Ok(path) => return Ok(path),
+            Err(e) => last = e,
+        }
+    }
+    Err(anyhow!("The download kept failing ({last:#}). Check your internet connection and try again."))
+}
+
+async fn download_part(url: &str, dest: &std::path::Path, emit: &impl Fn(Progress)) -> Result<PathBuf> {
     let dir = dest.parent().ok_or_else(|| anyhow!("Nowhere to save the download"))?;
     tokio::fs::create_dir_all(dir).await?;
     let file_name = dest.file_name().unwrap_or_default().to_string_lossy();
     let partial = dir.join(format!("{file_name}.part"));
     let dest = dest.to_path_buf();
 
-    let response = reqwest::get(url).await?.error_for_status()?;
-    let total = response.content_length().unwrap_or(0);
-    let mut file = tokio::fs::File::create(&partial).await?;
+    let have = tokio::fs::metadata(&partial).await.map(|m| m.len()).unwrap_or(0);
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(30))
+        .build()?;
+    let mut request = client.get(url);
+    if have > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let response = request.send().await?;
+    if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // The partial file doesn't match what's there now: start over.
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(anyhow!("the partial download didn't match"));
+    }
+    let response = response.error_for_status()?;
+    let resumed = have > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let total = response.content_length().unwrap_or(0) + if resumed { have } else { 0 };
+    let mut file = if resumed {
+        tokio::fs::OpenOptions::new().append(true).open(&partial).await?
+    } else {
+        tokio::fs::File::create(&partial).await?
+    };
     let mut stream = response.bytes_stream();
-    let mut downloaded = 0u64;
+    let mut downloaded = if resumed { have } else { 0 };
     let mut last_emit = Instant::now();
 
     while let Some(chunk) = stream.next().await {
@@ -161,8 +231,7 @@ async fn download_once(url: &str, dest: &std::path::Path, emit: impl Fn(Progress
     drop(file);
 
     if total > 0 && downloaded != total {
-        let _ = tokio::fs::remove_file(&partial).await;
-        return Err(anyhow!("The download was interrupted. Please try again."));
+        return Err(anyhow!("the connection dropped at {downloaded} of {total} bytes"));
     }
     tokio::fs::rename(&partial, &dest).await?;
     emit(Progress { downloaded, total });

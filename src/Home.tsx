@@ -37,6 +37,7 @@ type Props = {
   status: Status;
   history: Entry[];
   download: number | null;
+  downloadError: string | null;
   onDownload: () => void;
   onLanguages: (codes: string[]) => void;
   onRemove: (entry: Entry) => void;
@@ -167,7 +168,7 @@ type Step = {
   extra?: ReactNode;
 };
 
-function Setup({ status, download, onDownload, onLanguages }: Props) {
+function Setup({ status, download, downloadError, onDownload, onLanguages }: Props) {
   const mic = status.microphone;
   const talkKey = keyLabel(status);
   const conflict = fnConflict(status);
@@ -179,8 +180,10 @@ function Setup({ status, download, onDownload, onLanguages }: Props) {
       title: download !== null ? "Getting Utter ready" : "Get Utter ready",
       body:
         download !== null
-          ? "Downloading the speech models for English and all 22 Indian languages, once. After this, everything runs on this Mac, offline."
-          : "The speech models for English and all 22 Indian languages couldn't download. Check your internet connection and try again.",
+          ? status.model_ready
+            ? "You can start talking now. Smart formatting, which tidies punctuation and lists, is still downloading."
+            : "Downloading the speech models for English and all 22 Indian languages, once. After this, everything runs on this Mac, offline."
+          : (downloadError ?? "The speech models couldn't download. Check your internet connection and try again."),
       action:
         download !== null ? (
           <div className="progress" role="progressbar" aria-valuenow={Math.round(download * 100)} aria-valuemin={0} aria-valuemax={100}>

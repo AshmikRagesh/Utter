@@ -18,6 +18,7 @@ import {
   HandsFreeIcon,
   CheckIcon,
   ChevronDownIcon,
+  CopyIcon,
   GlobeIcon,
   HistoryIcon,
   KeyboardIcon,
@@ -133,10 +134,45 @@ export function Settings(props: Props) {
         )}
       </Group>
 
-      <p className="about">
-        Utter 0.1.0 · Speech recognition by NVIDIA Parakeet and AI4Bharat · Nothing you say leaves this Mac
-      </p>
+      <Group title="Help">
+        <DiagnosticsRow />
+      </Group>
+
+      <footer className="about">
+        <p>Utter 0.1.0 · Free for everyone · Nothing you say leaves this Mac</p>
+        <p className="credits">
+          Built on open models: English by NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0); Indian languages by
+          AI4Bharat IndicConformer (MIT); English letters by AI4Bharat IndicXlit (MIT); voice detection by
+          Silero VAD (MIT) via whisper.cpp (MIT); smart formatting by Qwen3 1.7B (Apache 2.0) via llama.cpp
+          (MIT), or Apple's on-device model; ONNX Runtime (MIT).
+        </p>
+      </footer>
     </div>
+  );
+}
+
+/** Copies Utter's log and this Mac's details, to send when something's wrong. */
+function DiagnosticsRow() {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async () => {
+    try {
+      await call("copy_diagnostics");
+      setCopied("Copied. Paste it into your message.");
+    } catch (e) {
+      setCopied(`Couldn't copy: ${e}`);
+    }
+    setTimeout(() => setCopied(null), 4000);
+  };
+  return (
+    <Row
+      Icon={CopyIcon}
+      title="Something not working?"
+      body={copied ?? "Copy Utter's diagnostics and send them with your message. They have timings and steps, never what you said."}
+    >
+      <button className="btn" onClick={copy}>
+        Copy diagnostics
+      </button>
+    </Row>
   );
 }
 

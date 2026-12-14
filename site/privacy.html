@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Utter privacy</title>
+<link rel="icon" href="icon.png">
+<style>
+  body { margin:0; background:#0d0e11; color:#f3f4f6; font:16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:56px 24px; }
+  h1 { font-size:32px; margin:0 0 8px; }
+  h2 { font-size:19px; margin:32px 0 8px; }
+  p, li { color:#b6bac3; }
+  a { color:#f3f4f6; }
+  .date { color:#7d838f; font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="index.html">← Utter</a></p>
+  <h1>Privacy</h1>
+  <p class="date">Last updated 14 December 2026</p>
+
+  <p><b>In short: what you say stays on your Mac.</b> Utter has no servers, no accounts and no analytics.</p>
+
+  <h2>Your voice and text</h2>
+  <p>Utter records from your microphone only while you hold the talk key. The recording is turned into text on your Mac and then discarded; it's never saved or sent anywhere. The text is typed into the app you're using and kept in Utter's history on your Mac, which you can delete at any time.</p>
+
+  <h2>What Utter connects to</h2>
+  <ul>
+    <li><b>The first-launch download.</b> Utter downloads its speech and formatting models from Hugging Face, once. These requests carry nothing about you or what you say.</li>
+  </ul>
+  <p>Nothing else. Utter works with Wi-Fi off once the models are downloaded.</p>
+
+  <h2>What's stored on your Mac</h2>
+  <ul>
+    <li>Your settings, history and dictionary, in <code>~/Library/Application Support/app.utter.desktop</code>.</li>
+    <li>A log of timings and steps (never what you said), in <code>~/Library/Logs/Utter</code>.</li>
+  </ul>
+  <p>Deleting Utter and these two folders removes everything.</p>
+
+  <h2>Diagnostics</h2>
+  <p>If you click <b>Copy diagnostics</b>, Utter puts your Mac's model, macOS version, Utter's settings and recent log on your clipboard. It sends nothing itself: you choose whether to paste it into a message.</p>
+
+  <h2>Questions</h2>
+  <p>Open an issue at <a href="https://github.com/AshmikRagesh/Utter/issues">github.com/AshmikRagesh/Utter/issues</a>.</p>
+</main>
+</body>
+</html>
