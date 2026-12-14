@@ -157,8 +157,8 @@ export const LANGUAGES: [string, string][] = [
 ];
 
 export function wordCount(text: string): number {
-  const t = text.trim();
-  return t ? t.split(/\s+/).length : 0;
+  // Sound labels from early versions ("*whistling*") aren't words you said.
+  return text.split(/\s+/).filter((w) => w && !/^(\*.+\*|\[.+\])$/.test(w)).length;
 }
 
 /** Local calendar day, e.g. "2026-12-05". */
