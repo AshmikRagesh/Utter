@@ -488,32 +488,23 @@ kbd {
 
 /* ---------- home ---------- */
 
-/* Stats sit on top, always: three numbers in a row, the week beside them. */
-.home-stats {
+.home-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  gap: 12px;
-  align-items: stretch;
-  margin-bottom: 32px;
-}
-
-.home-stats .stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 4px 0;
-}
-
-.home-stats .stat {
-  padding: 14px 18px;
-}
-
-.home-stats .stat + .stat {
-  border-top: 0;
-  border-left: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr) 268px;
+  gap: 28px;
+  align-items: start;
 }
 
 .home-main {
   min-width: 0;
+}
+
+.home-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 /* Tip banner */
@@ -1299,8 +1290,29 @@ kbd {
 
 /* Narrow windows: stats go above the list as a row. */
 @media (max-width: 1040px) {
-  .home-stats {
+  .home-grid {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .home-side {
+    position: static;
+    order: -1;
+    margin-bottom: 28px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 4px 0;
+  }
+  .stat {
+    padding: 12px 16px;
+  }
+  .stat + .stat {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  .week {
+    display: none;
   }
 }
 

@@ -67,19 +67,21 @@ export function Home(props: Props) {
       <header className="page-head">
         <h1>{greeting}</h1>
       </header>
-      <section className="home-stats" aria-label="Your stats">
-        <StatsCard stats={stats} />
-        <WeekChart week={stats.week} />
-      </section>
-      <div className="home-main">
-        {setupNeeded ? (
-          <Setup {...props} />
-        ) : (
-          <Collapse open={tipOpen}>
-            <Tip status={status} onClose={closeTip} />
-          </Collapse>
-        )}
-        <Dictations history={history} talkKey={talkKey} onRemove={onRemove} />
+      <div className="home-grid">
+        <div className="home-main">
+          {setupNeeded ? (
+            <Setup {...props} />
+          ) : (
+            <Collapse open={tipOpen}>
+              <Tip status={status} onClose={closeTip} />
+            </Collapse>
+          )}
+          <Dictations history={history} talkKey={talkKey} onRemove={onRemove} />
+        </div>
+        <aside className="home-side" aria-label="Your stats">
+          <StatsCard stats={stats} />
+          <WeekChart week={stats.week} />
+        </aside>
       </div>
     </>
   );
