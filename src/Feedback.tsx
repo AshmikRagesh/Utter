@@ -1,28 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "./api";
-import { CloseIcon } from "./icons";
+import { ChevronDownIcon, CloseIcon } from "./icons";
 
 type Kind = "bug" | "feature" | "improvement";
 
-const KINDS: { kind: Kind; label: string; title: string; details: string }[] = [
-  {
-    kind: "bug",
-    label: "Bug",
-    title: "What went wrong?",
-    details: "What did you do, what happened, and what did you expect? Which app were you typing into?",
-  },
-  {
-    kind: "feature",
-    label: "Feature",
-    title: "What should Utter do?",
-    details: "What would you use it for? How do you do it today?",
-  },
-  {
-    kind: "improvement",
-    label: "Improvement",
-    title: "What could be better?",
-    details: "What feels slow, confusing or not quite right?",
-  },
+const KINDS: { kind: Kind; label: string; title: string }[] = [
+  { kind: "bug", label: "Bug", title: "What went wrong?" },
+  { kind: "feature", label: "Feature", title: "What should Utter do?" },
+  { kind: "improvement", label: "Improvement", title: "What could be better?" },
 ];
 
 /** Report a bug or ask for a feature: opens a filled-in GitHub issue. */
@@ -32,7 +17,7 @@ export function Feedback({ onClose, onSent }: { onClose: () => void; onSent: (te
   const [details, setDetails] = useState("");
   const [diagnostics, setDiagnostics] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const first = useRef<HTMLInputElement>(null);
+  const first = useRef<HTMLSelectElement>(null);
   const copy = KINDS.find((k) => k.kind === kind)!;
 
   useEffect(() => {
@@ -56,7 +41,7 @@ export function Feedback({ onClose, onSent }: { onClose: () => void; onSent: (te
     }
   };
 
-  const ready = title.trim().length > 0 && details.trim().length > 0;
+  const ready = title.trim().length > 0;
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -71,28 +56,30 @@ export function Feedback({ onClose, onSent }: { onClose: () => void; onSent: (te
           </button>
         </header>
 
-        <div className="segmented" role="radiogroup" aria-label="Kind of feedback">
-          {KINDS.map((k) => (
-            <button
-              key={k.kind}
-              role="radio"
-              aria-checked={kind === k.kind}
-              className={kind === k.kind ? "on" : ""}
-              onClick={() => setKind(k.kind)}
-            >
-              {k.label}
-            </button>
-          ))}
-        </div>
-
         <label className="field">
-          <span>{copy.title}</span>
-          <input ref={first} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="A short summary" maxLength={120} />
+          <span>Type</span>
+          <span className="select">
+            <select ref={first} value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+              {KINDS.map((k) => (
+                <option key={k.kind} value={k.kind}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDownIcon size={14} />
+          </span>
         </label>
 
         <label className="field">
-          <span>Details</span>
-          <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder={copy.details} rows={6} />
+          <span>{copy.title}</span>
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="In a sentence" maxLength={120} />
+        </label>
+
+        <label className="field">
+          <span>
+            Details <em>optional</em>
+          </span>
+          <textarea value={details} onChange={(e) => setDetails(e.target.value)} rows={4} />
         </label>
 
         {kind === "bug" && (
