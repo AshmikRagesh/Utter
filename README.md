@@ -1,9 +1,21 @@
 # Utter
 
-Free, private voice dictation for the Mac. Hold **fn**, speak, let go, and your
-words appear wherever your cursor is. Speech recognition runs entirely on your
-computer with [whisper.cpp](https://github.com/ggerganov/whisper.cpp), so
-nothing you say leaves your machine.
+Free, private voice dictation for the Mac, in English and 22 Indian languages.
+Hold **fn**, speak, let go, and your words appear wherever your cursor is.
+Speech recognition runs entirely on your Mac, so nothing you say leaves it.
+
+## Install
+
+1. Download **Utter.dmg** from the [latest release](https://github.com/AshmikRagesh/Utter/releases/latest)
+   and drag Utter into Applications.
+2. Open it. macOS says it's from an unidentified developer, because Utter is free and not registered
+   with Apple: open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.
+   You only do this once.
+3. Utter downloads its models once (2.4 GB; you can talk after the first 1.3 GB), then asks for the
+   microphone and Accessibility.
+
+Needs a Mac with Apple silicon (M1 or later) and macOS 14 or later. Found a bug or want a feature?
+Use **Send Feedback…** in Utter's menu bar menu, or [open an issue](https://github.com/AshmikRagesh/Utter/issues).
 
 ## Using it
 
@@ -291,3 +303,7 @@ the 600M model's int8 copy by
 [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx). English letters:
 [AI4Bharat IndicXlit](https://github.com/AI4Bharat/IndicXlit) (MIT), CTranslate2 copy by
 [Singla0009](https://huggingface.co/Singla0009/all-indic-transliteration) (MIT).
+
+## License
+
+Utter's code is [MIT](LICENSE). The models it downloads keep their own licenses, listed above.
