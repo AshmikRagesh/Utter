@@ -26,7 +26,7 @@
   font-size: 14px;
   line-height: 1.45;
   color: var(--ink);
-  background: var(--bg);
+  background: transparent;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -2128,4 +2128,233 @@ kbd {
   display: flex;
   gap: 8px;
   flex: none;
+}
+
+/* ---------- modern pass ----------
+   The window is macOS Liquid Glass (tauri.conf.json): the sidebar sits on
+   the glass, the content floats on it as one soft, rounded sheet. Controls
+   are capsules; fields are tall, soft and borderless until focused. */
+
+:root {
+  --r-sheet: 22px;
+  --r-card: 18px;
+  --r-field: 12px;
+  --field: rgba(255, 255, 255, 0.06);
+  --field-hover: rgba(255, 255, 255, 0.085);
+  --hairline: rgba(255, 255, 255, 0.06);
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --float: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 32px rgba(0, 0, 0, 0.28);
+}
+
+html.web {
+  background: #0a0a0b;
+}
+
+/* The sheet */
+.panel {
+  margin: 10px 10px 10px 0;
+  border-radius: var(--r-sheet);
+  background: rgba(18, 18, 21, 0.86);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--sheen), var(--float);
+  backdrop-filter: blur(40px) saturate(160%);
+  -webkit-backdrop-filter: blur(40px) saturate(160%);
+}
+
+.sidebar {
+  padding: 0 14px 14px;
+}
+
+.nav-item {
+  height: 36px;
+  border-radius: 12px;
+  padding: 0 12px;
+}
+
+.nav-item.active {
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: var(--sheen);
+}
+
+.status {
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--hairline);
+  box-shadow: var(--sheen);
+}
+
+/* Cards and lists */
+.card,
+.day-list {
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--sheen);
+}
+
+.row {
+  border-radius: 12px;
+}
+
+/* Buttons: capsules */
+.btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--field);
+  box-shadow: var(--sheen);
+  font-weight: 550;
+}
+
+.btn:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.btn.primary {
+  background: #fff;
+  color: #0a0a0b;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.icon-btn {
+  border-radius: 999px;
+}
+
+/* Fields: tall, soft, no border until focused */
+.add-word input,
+.select select,
+.field input,
+.field textarea,
+.field .select select,
+.search input {
+  border-radius: var(--r-field);
+  border: 1px solid transparent;
+  background: var(--field);
+  box-shadow: var(--sheen);
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.add-word input,
+.select select,
+.field input,
+.field .select select {
+  height: 40px;
+}
+
+.add-word .btn {
+  height: 40px;
+}
+
+.add-word input:hover,
+.select select:hover,
+.field input:hover,
+.field textarea:hover,
+.search input:hover {
+  background: var(--field-hover);
+}
+
+.add-word input:focus,
+.select select:focus,
+.field input:focus,
+.field textarea:focus,
+.field .select select:focus,
+.search input:focus {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(100, 210, 255, 0.45);
+  box-shadow: 0 0 0 4px rgba(100, 210, 255, 0.12);
+}
+
+.field textarea {
+  padding: 11px 14px;
+}
+
+.field input,
+.add-word input {
+  padding: 0 14px;
+}
+
+/* Chips and language tags: capsules */
+.lang,
+.lang-add {
+  height: 30px;
+  border-radius: 999px;
+}
+
+.lang {
+  border: 0;
+  background: var(--field);
+  box-shadow: var(--sheen);
+  padding-left: 12px;
+}
+
+.lang.auto {
+  padding-right: 12px;
+}
+
+.lang button {
+  border-radius: 999px;
+}
+
+.lang-add {
+  width: 30px;
+}
+
+.chip {
+  height: 32px;
+  border: 0;
+  background: var(--field);
+  box-shadow: var(--sheen);
+}
+
+/* Switch: a little larger and softer, like macOS 26 */
+.switch {
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+}
+
+.switch span {
+  width: 20px;
+  height: 20px;
+}
+
+.switch.on span {
+  transform: translateX(18px);
+}
+
+/* Modal: a glass sheet */
+.modal-backdrop {
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(4px);
+}
+
+.modal {
+  border-radius: 26px;
+  padding: 26px;
+  background: rgba(28, 28, 32, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 30px 80px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(40px) saturate(180%);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+}
+
+.toast {
+  border-radius: 999px;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+}
+
+kbd {
+  border-radius: 7px;
+}
+
+.search input {
+  height: 34px;
+  border-radius: 999px;
 }

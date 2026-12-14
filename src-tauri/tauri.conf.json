@@ -19,22 +19,35 @@
         "minHeight": 560,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "backgroundColor": "#0B0B0C",
         "trafficLightPosition": {
           "x": 20,
           "y": 24
+        },
+        "transparent": true,
+        "windowEffects": {
+          "effects": [
+            "liquidGlassRegular",
+            "sidebar"
+          ],
+          "state": "active",
+          "color": "#10101466"
         }
       }
     ],
     "security": {
       "csp": null
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["binaries/llama-server"],
-    "resources": { "resources/ggml-silero-v6.2.0.bin": "ggml-silero-v6.2.0.bin" },
+    "externalBin": [
+      "binaries/llama-server"
+    ],
+    "resources": {
+      "resources/ggml-silero-v6.2.0.bin": "ggml-silero-v6.2.0.bin"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
