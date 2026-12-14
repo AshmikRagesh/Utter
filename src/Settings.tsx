@@ -12,20 +12,7 @@ import {
   type Shortcuts,
   type Status,
 } from "./model";
-import {
-  AccessibilityIcon,
-  CancelIcon,
-  HandsFreeIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  CopyIcon,
-  GlobeIcon,
-  HistoryIcon,
-  KeyboardIcon,
-  LettersIcon,
-  MicIcon,
-  VolumeIcon,
-} from "./icons";
+import { CheckIcon, ChevronDownIcon } from "./icons";
 
 type Props = {
   status: Status;
@@ -36,6 +23,7 @@ type Props = {
   onLanguages: (codes: string[]) => void;
   onShortcuts: (shortcuts: Shortcuts) => void;
   onClear: () => void;
+  onFeedback: () => void;
 };
 
 export function Settings(props: Props) {
@@ -50,33 +38,28 @@ export function Settings(props: Props) {
         <h1>Settings</h1>
       </header>
 
-      <Group title="Dictation">
-        <Row
-          Icon={GlobeIcon}
-          title="Languages"
-          body={languagesBody(automaticNames())}
-        >
+      <Group title="Languages" sub="What you speak, and how it's written.">
+        <Row title="Languages" body={languagesBody(automaticNames())}>
           <LanguagePicker value={status.added_languages} onChange={onLanguages} />
         </Row>
-        <Row Icon={LettersIcon} title="Write in English letters" body={LETTERS_BODY}>
+        <Row title="Write in English letters" body={LETTERS_BODY}>
           <Switch label="Write in English letters" on={status.english_letters} onChange={props.onEnglishLetters} />
         </Row>
-        <Row
-          Icon={MicIcon}
-          title="Microphone"
-          body="The built-in mic is best: Bluetooth headphones sound worse while their mic is on."
-        >
+      </Group>
+
+      <Group title="Sound">
+        <Row title="Microphone" body="The built-in mic works best. Bluetooth headphones sound worse while their mic is on.">
           <MicrophonePicker status={status} onChange={props.onMicrophone} />
         </Row>
-        <Row Icon={VolumeIcon} title="Lower other sound while you talk" body="Turns music and videos down while Utter listens, and back up when you stop.">
+        <Row title="Lower other sound while you talk" body="Music and videos get quieter while Utter listens.">
           <Switch label="Lower other sound while you talk" on={status.duck} onChange={props.onDuck} />
         </Row>
       </Group>
 
       <ShortcutsGroup status={status} onChange={onShortcuts} />
 
-      <Group title="Permissions">
-        <Row Icon={MicIcon} title="Microphone" body={`Utter only listens while you hold ${key}.`}>
+      <Group title="Permissions" sub="Utter needs both to work in every app.">
+        <Row title="Microphone" body={`Utter only listens while you hold ${key}.`}>
           {mic === "allowed" ? (
             <Granted />
           ) : (
@@ -85,7 +68,7 @@ export function Settings(props: Props) {
             </button>
           )}
         </Row>
-        <Row Icon={AccessibilityIcon} title="Accessibility" body={`Lets ${key} work in every app, and lets Utter paste for you.`}>
+        <Row title="Accessibility" body={`Lets ${key} work everywhere, and lets Utter type for you.`}>
           {status.accessibility ? (
             <Granted />
           ) : (
@@ -96,9 +79,8 @@ export function Settings(props: Props) {
         </Row>
       </Group>
 
-      <Group title="History">
+      <Group title="Privacy" sub="Nothing you say leaves this Mac.">
         <Row
-          Icon={HistoryIcon}
           title="Dictation history"
           body={
             count === 0
@@ -135,17 +117,25 @@ export function Settings(props: Props) {
       </Group>
 
       <Group title="Help">
+        <Row title="Send feedback" body="Report a bug, or ask for a feature or improvement.">
+          <button className="btn" onClick={props.onFeedback}>
+            Send feedback
+          </button>
+        </Row>
         <DiagnosticsRow />
       </Group>
 
       <footer className="about">
-        <p>Utter 0.1.0 · Free for everyone · Nothing you say leaves this Mac</p>
-        <p className="credits">
-          Built on open models: English by NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0); Indian languages by
-          AI4Bharat IndicConformer (MIT); English letters by AI4Bharat IndicXlit (MIT); voice detection by
-          Silero VAD (MIT) via whisper.cpp (MIT); smart formatting by Qwen3 1.7B (Apache 2.0) via llama.cpp
-          (MIT), or Apple's on-device model; ONNX Runtime (MIT).
-        </p>
+        <p>Utter 0.1.0 · Free for everyone</p>
+        <details>
+          <summary>Open-source credits</summary>
+          <p className="credits">
+            English by NVIDIA Parakeet TDT 0.6B v2 (CC-BY-4.0). Indian languages by AI4Bharat IndicConformer (MIT).
+            English letters by AI4Bharat IndicXlit (MIT). Voice detection by Silero VAD (MIT) via whisper.cpp (MIT).
+            Smart formatting by Qwen3 1.7B (Apache 2.0) via llama.cpp (MIT), or Apple's on-device model. ONNX Runtime
+            (MIT).
+          </p>
+        </details>
       </footer>
     </div>
   );
@@ -165,9 +155,8 @@ function DiagnosticsRow() {
   };
   return (
     <Row
-      Icon={CopyIcon}
-      title="Something not working?"
-      body={copied ?? "Copy Utter's diagnostics and send them with your message. They have timings and steps, never what you said."}
+      title="Diagnostics"
+      body={copied ?? "Timings and settings to help fix a problem. Never what you said."}
     >
       <button className="btn" onClick={copy}>
         Copy diagnostics
@@ -177,8 +166,7 @@ function DiagnosticsRow() {
 }
 
 /** What "English letters" does. */
-const LETTERS_BODY =
-  "Type Indian languages the way you text them: ഞാൻ നാളെ വരാം becomes “Njan nale varam”. Only the letters change, not the language.";
+const LETTERS_BODY = "Indian languages come out the way you'd text them: “Njan nale varam” instead of ഞാൻ നാളെ വരാം.";
 
 /** Which microphone to record from. A chosen mic that isn't connected
  *  right now is still listed, so the choice isn't lost. */
@@ -338,7 +326,7 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
   const hf = shortcuts.hands_free;
   return (
     <Group title="Shortcuts">
-      <Row Icon={KeyboardIcon} title="Talk" body="Hold it, speak, let go. Your words appear at the cursor.">
+      <Row title="Talk" body="Hold it, speak, let go. Your words appear at the cursor.">
         {picker("talk")}
       </Row>
       {problemFor("talk")}
@@ -353,7 +341,6 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
         </div>
       )}
       <Row
-        Icon={HandsFreeIcon}
         title="Hands-free"
         body={
           hf
@@ -364,7 +351,7 @@ function ShortcutsGroup({ status, onChange }: { status: Status; onChange: (s: Sh
         {picker("hands_free")}
       </Row>
       {problemFor("hands_free")}
-      <Row Icon={CancelIcon} title="Cancel" body="Stops Utter while it's listening. Nothing gets pasted.">
+      <Row title="Cancel" body="Stops Utter while it's listening. Nothing gets pasted.">
         {picker("cancel")}
       </Row>
       {problemFor("cancel")}
@@ -418,24 +405,20 @@ function ShortcutPicker(props: {
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function Group({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
   return (
     <section className="group">
       <h2 className="group-title">{title}</h2>
+      {sub && <p className="group-sub">{sub}</p>}
       <div className="card rows">{children}</div>
     </section>
   );
 }
 
-function Row(props: { Icon?: typeof GlobeIcon; title: string; body: string; children: ReactNode }) {
-  const { Icon, title, body, children } = props;
+function Row(props: { title: string; body: string; children: ReactNode }) {
+  const { title, body, children } = props;
   return (
-    <div className={`srow${Icon ? "" : " no-icon"}`}>
-      {Icon && (
-        <span className="srow-icon">
-          <Icon size={16} />
-        </span>
-      )}
+    <div className="srow">
       <div className="srow-text">
         <h3>{title}</h3>
         <p>{body}</p>
@@ -448,7 +431,7 @@ function Row(props: { Icon?: typeof GlobeIcon; title: string; body: string; chil
 function Granted() {
   return (
     <span className="granted">
-      <CheckIcon size={14} strokeWidth={2.5} />
+      <CheckIcon size={13} strokeWidth={2.25} />
       Allowed
     </span>
   );

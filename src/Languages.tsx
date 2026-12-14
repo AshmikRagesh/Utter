@@ -7,7 +7,7 @@ export function LanguagePicker({ value, onChange }: { value: string[]; onChange:
   const rest = LANGUAGES.filter(([code]) => !AUTOMATIC.includes(code) && !value.includes(code));
   return (
     <div className="langs">
-      <span className="lang auto" title="English and nine Indian languages, with no setup">
+      <span className="lang auto" title="English and nine Indian languages, no setup needed">
         Automatic
       </span>
       {value.map((code) => (
@@ -39,5 +39,5 @@ export function LanguagePicker({ value, onChange }: { value: string[]; onChange:
 
 /** What the Languages row says. */
 export function languagesBody(automatic: string): string {
-  return `Utter hears English, ${automatic} on its own. Speak another Indian language? Add it here.`;
+  return `English, ${automatic} work automatically. Speak another Indian language? Add it.`;
 }

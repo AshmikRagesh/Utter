@@ -776,6 +776,15 @@ fn open_url(url: &str) {
 /// steps, never what you said). Returns how many lines of log it copied.
 #[tauri::command]
 fn copy_diagnostics(app: AppHandle, state: State<AppState>) -> Result<usize, String> {
+    let (report, lines) = diagnostics(&app, &state);
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard.set_text(report).map_err(|e| e.to_string())?;
+    log!("[ui] copied diagnostics");
+    Ok(lines)
+}
+
+/// What `copy_diagnostics` copies, and how many log lines are in it.
+fn diagnostics(app: &AppHandle, state: &AppState) -> (String, usize) {
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd)
             .args(args)
@@ -804,10 +813,51 @@ fn copy_diagnostics(app: AppHandle, state: State<AppState>) -> Result<usize, Str
         tail.len(),
         tail.join("\n"),
     );
-    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-    clipboard.set_text(report).map_err(|e| e.to_string())?;
-    log!("[ui] copied diagnostics");
-    Ok(tail.len())
+    (report, tail.len())
+}
+
+/// Where feedback goes: a new GitHub issue, filled in from the feedback form.
+const FEEDBACK_URL: &str = "https://github.com/AshmikRagesh/Utter/issues/new";
+
+/// Opens a new GitHub issue in the browser with the form filled in. With
+/// `diagnostics`, they go on the clipboard to paste in (too long for a link).
+#[tauri::command]
+fn send_feedback(
+    app: AppHandle,
+    state: State<AppState>,
+    kind: String,
+    title: String,
+    details: String,
+    diagnostics: bool,
+) -> Result<(), String> {
+    let label = match kind.as_str() {
+        "bug" => "Bug",
+        "feature" => "Feature request",
+        _ => "Improvement",
+    };
+    let macos = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let mut body = format!(
+        "**{label}**\n\n{}\n\n---\nUtter {} · macOS {macos}\n",
+        details.trim(),
+        app.package_info().version
+    );
+    if diagnostics {
+        let (report, _) = self::diagnostics(&app, &state);
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        clipboard.set_text(report).map_err(|e| e.to_string())?;
+        body.push_str("\n<details><summary>Diagnostics</summary>\n\n```\n(Paste here: they're on your clipboard.)\n```\n</details>\n");
+    }
+    let title = format!("[{label}] {}", title.trim());
+    let url = reqwest::Url::parse_with_params(FEEDBACK_URL, &[("title", title.as_str()), ("body", body.as_str())])
+        .map_err(|e| e.to_string())?;
+    log!("[ui] feedback: {kind}, diagnostics {diagnostics}");
+    open_url(url.as_str());
+    Ok(())
 }
 
 /// Where "Press 🌐 key to" lives, so fn can be left to Utter.
@@ -844,15 +894,20 @@ fn build_tray(app: &tauri::App, shortcuts: &Shortcuts) -> tauri::Result<()> {
     use tauri::tray::TrayIconBuilder;
 
     let open = MenuItem::with_id(app, "open", "Open Utter", true, None::<&str>)?;
+    let feedback = MenuItem::with_id(app, "feedback", "Send Feedback…", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Utter", true, Some("CmdOrCtrl+Q"))?;
-    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &feedback, &separator, &quit])?;
     let mut tray = TrayIconBuilder::with_id("utter")
         .tooltip(tray_tooltip(shortcuts))
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
+            "feedback" => {
+                show_main_window(app);
+                let _ = app.emit("open-feedback", ());
+            }
             "quit" => app.exit(0),
             _ => {}
         });
@@ -958,6 +1013,7 @@ pub fn run() {
             open_accessibility_settings,
             open_keyboard_settings,
             copy_diagnostics,
+            send_feedback,
             allow_microphone
         ])
         .build(tauri::generate_context!())

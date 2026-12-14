@@ -132,6 +132,8 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
     case "set_duck":
       status = { ...status, duck: args?.on as boolean };
       return;
+    case "send_feedback":
+      return;
     case "copy_diagnostics":
       return 400;
     case "set_english_letters":

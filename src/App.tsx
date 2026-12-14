@@ -5,6 +5,7 @@ import { BookIcon, CloseIcon, GearIcon, HomeIcon, Logo } from "./icons";
 import { Home } from "./Home";
 import { Dictionary } from "./Dictionary";
 import { Settings } from "./Settings";
+import { Feedback } from "./Feedback";
 import "./App.css";
 
 export type Page = "home" | "dictionary" | "settings";
@@ -33,6 +34,7 @@ export default function App() {
   /** Why the last download stopped, in words (no space, no internet). */
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [feedback, setFeedback] = useState(false);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const pendingDeletes = useRef(new Map<number, number>());
   const scroller = useRef<HTMLDivElement>(null);
@@ -76,6 +78,7 @@ export default function App() {
       }),
       on<string>("app-error", (text) => showToast({ text, tone: "error" })),
       on("model-ready", () => refresh()),
+      on("open-feedback", () => setFeedback(true)),
     ];
     // Coming back from System Settings: pick up new permissions right away.
     window.addEventListener("focus", refresh);
@@ -259,12 +262,15 @@ export default function App() {
                   onLanguages={setLanguages}
                   onShortcuts={setShortcuts}
                   onClear={clearHistory}
+                  onFeedback={() => setFeedback(true)}
                 />
               )}
             </div>
           )}
         </div>
       </main>
+
+      {feedback && <Feedback onClose={() => setFeedback(false)} onSent={(text) => showToast({ text })} />}
 
       {toast && (
         <div className={`toast${toast.tone === "error" ? " toast-error" : ""}`} role="status" key={toast.id}>
