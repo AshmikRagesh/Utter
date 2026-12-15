@@ -47,15 +47,33 @@
 Utter lives in a black island under your Mac's notch. It shows you what's happening while you talk,
 then gets out of the way.
 
-| | |
-|---|---|
-| **Listening.** Hold <kbd>fn</kbd> and talk. The island shows which app your words will go to, how long you've talked, and your voice. | <img src="docs/screens/island-listening.png" width="440" alt="The island while listening: the app icon, a timer and a voice wave"> |
-| **Hands-free, with live text.** Double-tap <kbd>fn</kbd> and keep talking without holding anything. Your words appear as you say them. | <img src="docs/screens/island-live.png" width="440" alt="The island in hands-free mode with a lock, a timer and the words appearing live"> |
-| **Writing.** Let go and your text is ready in a fraction of a second, cleaned up and formatted. | <img src="docs/screens/island-writing.png" width="440" alt="The island while writing the text"> |
-| **Done.** Your words are typed at the cursor, in whatever app you're in. | <img src="docs/screens/island-done.png" width="440" alt="The island with a done mark"> |
-| **No text field?** Nothing is lost. A card shows what you said, with **Copy** and **Dismiss** (<kbd>esc</kbd>). | <img src="docs/screens/island-card.png" width="440" alt="A card with your words and Copy and Dismiss buttons"> |
-| **Copied.** One click and it's on your clipboard, ready to paste with <kbd>⌘V</kbd>. | <img src="docs/screens/island-copied.png" width="440" alt="The island saying Copied to clipboard, ⌘V"> |
-| **Something's off?** Utter tells you plainly, like when the microphone is off, and how to fix it. | <img src="docs/screens/island-note.png" width="440" alt="The island telling you the microphone is off"> |
+**Listening.** Hold <kbd>fn</kbd> and talk. The island shows which app your words will go to, how long you've talked, and your voice.
+
+<p align="center"><img src="docs/screens/island-listening.png" width="640" alt="The island while listening: the app icon, a timer and a voice wave"></p>
+
+**Hands-free, with live text.** Double-tap <kbd>fn</kbd> and keep talking without holding anything. Your words appear as you say them.
+
+<p align="center"><img src="docs/screens/island-live.png" width="640" alt="The island in hands-free mode with a lock, a timer and the words appearing live"></p>
+
+**Writing.** Let go and your text is ready in a fraction of a second, cleaned up and formatted.
+
+<p align="center"><img src="docs/screens/island-writing.png" width="640" alt="The island while writing the text"></p>
+
+**Done.** Your words are typed at the cursor, in whatever app you're in.
+
+<p align="center"><img src="docs/screens/island-done.png" width="640" alt="The island with a done mark"></p>
+
+**No text field?** Nothing is lost. A card shows what you said, with **Copy** and **Dismiss** (<kbd>esc</kbd>).
+
+<p align="center"><img src="docs/screens/island-card.png" width="640" alt="A card with your words and Copy and Dismiss buttons"></p>
+
+**Copied.** One click and it's on your clipboard, ready to paste with <kbd>⌘V</kbd>.
+
+<p align="center"><img src="docs/screens/island-copied.png" width="640" alt="The island saying Copied to clipboard, ⌘V"></p>
+
+**Something's off?** Utter tells you plainly, like when the microphone is off, and how to fix it.
+
+<p align="center"><img src="docs/screens/island-note.png" width="640" alt="The island telling you the microphone is off"></p>
 
 ## What people use it for
 
