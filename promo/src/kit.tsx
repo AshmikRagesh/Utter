@@ -170,8 +170,10 @@ const GLYPHS: Record<string, React.ReactNode> = {
   mail: <path fill="none" stroke="#fff" strokeWidth="2.2" strokeLinejoin="round" d="M3 6h18v12H3zM3 6l9 7 9-7" />,
   code: <path fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" d="M8 7l-5 5 5 5M16 7l5 5-5 5" />,
   doc: <path fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" d="M6 3h9l4 4v14H6zM9 11h7M9 15h7" />,
+  wa: <path fill="#fff" d="M12 2.5a9.5 9.5 0 0 0-8.2 14.3L2.5 21.5l4.8-1.3A9.5 9.5 0 1 0 12 2.5z" />,
+  ta: <path fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" d="M6 3h9l4 4v14H6zM9 11h7M9 15h7" />,
 };
-export const APP_COLORS: Record<string, string> = { chat: "#6E5BF6", mail: "#2F7BF6", code: "#1E9E8A", doc: "#E8A13A" };
+export const APP_COLORS: Record<string, string> = { wa: "#25D366", ta: "#E8A13A", chat: "#6E5BF6", mail: "#2F7BF6", code: "#1E9E8A", doc: "#E8A13A" };
 
 export const AppBadge: React.FC<{ style?: React.CSSProperties; glyph?: string }> = ({ style, glyph = "chat" }) => (
   <div style={{ width: 22, height: 22, borderRadius: 6, background: APP_COLORS[glyph] ?? APP_COLORS.chat,

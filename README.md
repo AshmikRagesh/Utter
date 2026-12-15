@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/demo.gif" width="820" alt="Utter in action: hold fn in Slack, talk, and the words are typed; then Hindi and Malayalam in WhatsApp">
+</p>
+
+<p align="center">
   <img src="docs/screens/window.png" width="820" alt="Utter's Home page: your dictations by day, words dictated, speaking pace, day streak and the last 7 days">
 </p>
 
