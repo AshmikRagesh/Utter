@@ -3,12 +3,17 @@
 # signed update (Utter.app.tar.gz + .sig + latest.json) that installed copies
 # of Utter pick up by themselves.
 #
-#   scripts/release.sh 0.1.1 notes.md
+#   scripts/release.sh 1.1 notes.md
+#
+# Versions are 1.0, 1.1, 1.2 … for each update, and 2.0, 3.0 … for a big new
+# Utter. Underneath they're semver (1.1 is 1.1.0), which the updater needs.
 #
 # Build first (see docs/DEVELOPING.md → Releasing), with the updater key set.
 set -euo pipefail
-VERSION=${1:?version, e.g. 0.1.1}
+NAME=${1:?version, e.g. 1.1}
 NOTES=${2:?release notes file}
+# 1.1 → 1.1.0; 1.1.1 (an emergency fix) stays as it is.
+[[ $NAME == *.*.* ]] && VERSION=$NAME || VERSION=$NAME.0
 REPO=AshmikRagesh/Utter
 B=src-tauri/target/release/bundle
 OUT=$(mktemp -d)
@@ -19,9 +24,9 @@ cp "$B/macos/Utter.app.tar.gz" "$OUT/Utter.app.tar.gz"
 cp "$B/macos/Utter.app.tar.gz.sig" "$OUT/Utter.app.tar.gz.sig"
 
 # What installed copies read to find the update.
-python3 - "$VERSION" "$NOTES" "$OUT" "$REPO" <<'PY'
+python3 - "$VERSION" "$NOTES" "$OUT" "$REPO" "$NAME" <<'PY'
 import json, sys, datetime
-version, notes, out, repo = sys.argv[1:]
+version, notes, out, repo, name = sys.argv[1:]
 sig = open(f"{out}/Utter.app.tar.gz.sig").read().strip()
 json.dump({
     "version": version,
@@ -29,11 +34,11 @@ json.dump({
     "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "platforms": {"darwin-aarch64": {
         "signature": sig,
-        "url": f"https://github.com/{repo}/releases/download/v{version}/Utter.app.tar.gz",
+        "url": f"https://github.com/{repo}/releases/download/v{name}/Utter.app.tar.gz",
     }},
 }, open(f"{out}/latest.json", "w"), indent=2)
 PY
 
-gh release create "v$VERSION" --repo "$REPO" --title "Utter $VERSION" --notes-file "$NOTES" --latest \
+gh release create "v$NAME" --repo "$REPO" --title "Utter $NAME" --notes-file "$NOTES" --latest \
   "$OUT/Utter.dmg" "$OUT/Utter.app.tar.gz" "$OUT/Utter.app.tar.gz.sig" "$OUT/latest.json"
-echo "Released https://github.com/$REPO/releases/tag/v$VERSION"
+echo "Released https://github.com/$REPO/releases/tag/v$NAME"

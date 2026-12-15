@@ -38,8 +38,8 @@ async fn check(app: &AppHandle) -> Result<Option<String>, String> {
     match updater.check().await {
         Ok(Some(update)) => {
             crate::log!("update: {} available", update.version);
-            *AVAILABLE.lock().unwrap() = Some(update.version.clone());
-            let _ = app.emit("update-available", update.version.clone());
+            *AVAILABLE.lock().unwrap() = Some(crate::version_name(&update.version));
+            let _ = app.emit("update-available", crate::version_name(&update.version));
             Ok(Some(update.version))
         }
         Ok(None) => {
@@ -59,7 +59,7 @@ pub fn check_from_menu(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         let message = match check(&app).await {
             Ok(Some(version)) => format!("Utter {version} is available. Click Update in the sidebar."),
-            Ok(None) => format!("Utter is up to date ({}).", app.package_info().version),
+            Ok(None) => format!("Utter is up to date ({}).", crate::version_name(&app.package_info().version.to_string())),
             Err(_) => "Couldn't check for updates. Check your internet connection.".to_string(),
         };
         let _ = app.emit("app-info", message);

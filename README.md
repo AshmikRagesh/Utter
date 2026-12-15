@@ -44,14 +44,26 @@
 
 ## Install
 
-1. **[Download Utter.dmg](https://github.com/AshmikRagesh/Utter/releases/latest/download/Utter.dmg)**,
-   open it and drag Utter into Applications.
-2. **Open Utter from Applications.** macOS says it's from an unidentified developer, because Utter is
-   free and not registered with Apple's paid developer program. Open **System Settings → Privacy &
-   Security**, scroll down and click **Open Anyway**. You only do this once.
-3. **Follow the setup on Home.** Utter downloads its speech models once (2.4 GB; you can start talking
+1. **[Download Utter.dmg](https://github.com/AshmikRagesh/Utter/releases/latest/download/Utter.dmg)**
+   (20 MB), open it and drag Utter into **Applications**.
+2. **Open Utter from Applications.** The first time, macOS stops it with *"Utter" Not Opened*. Click
+   **Done**. This is expected: see the note below.
+3. **Allow it once.** Open **System Settings → Privacy & Security**, scroll to the bottom and click
+   **Open Anyway** next to *"Utter" was blocked*. Enter your Mac password, then click **Open Anyway**
+   again. From now on Utter opens normally, updates included.
+4. **Follow the setup on Home.** Utter downloads its speech models once (2.4 GB; you can start talking
    after the first 1.3 GB), then asks for the **Microphone** and **Accessibility** (so it can type
    for you and notice the fn key).
+
+> [!NOTE]
+> **Why macOS warns you.** Apple only skips that warning for apps whose maker pays for its developer
+> program ($99 a year). Utter is free and made by one person, so it isn't registered. The warning
+> doesn't mean anything is wrong with it: Utter's code is all here to read, and every release is
+> built from it.
+>
+> **No Open Anyway button?** Open Utter once from Applications first, then look again. Or paste this
+> in Terminal, which clears the "downloaded from the internet" flag:
+> `xattr -dr com.apple.quarantine /Applications/Utter.app`
 
 **Needs** a Mac with Apple silicon (M1 or later) and macOS 14 Sonoma or later. Intel Macs aren't
 supported: the speech models would be too slow on them.
@@ -102,10 +114,13 @@ Nothing you say. It downloads its models once, and checks GitHub for new version
 </details>
 
 <details>
-<summary><b>macOS says Utter "can't be opened" or is "damaged"</b></summary>
+<summary><b>macOS says Utter "can't be opened", "Not Opened" or is "damaged"</b></summary>
 
-Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the note
-about Utter. If you don't see it, open Utter once from Applications first, then look again.
+That's macOS being careful with apps outside Apple's paid developer program, not a problem with your
+copy. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the
+note about Utter. If you don't see it, open Utter once from Applications first, then look again. If
+it says "damaged", paste `xattr -dr com.apple.quarantine /Applications/Utter.app` in Terminal and
+open it again.
 </details>
 
 <details>

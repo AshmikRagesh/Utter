@@ -267,14 +267,21 @@ npx tauri icon design/icon-1024.png && rm -rf src-tauri/icons/android src-tauri/
 
 ## Releasing
 
-1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
+**Version numbers.** Each update goes up by one: 1.0, 1.1, 1.2 … 1.9, 1.10, 1.11 and so on, as
+many as needed. A big new Utter (a redesign, a new kind of feature, a new model) starts the next
+number: 2.0, then 2.1, 2.2 …, then 3.0. Underneath, the files hold semver (1.1 is `1.1.0`) because
+the updater needs it; the app and GitHub show "1.1". A third number (1.1.1) is only for an
+emergency fix that can't wait for the next update.
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`
+   (for 1.1, write `1.1.0`).
 2. Build with the updater key (kept outside the repo, in `~/Utter-keys`):
 
    ```bash
    TAURI_SIGNING_PRIVATE_KEY="$(cat ~/Utter-keys/updater.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" npm run tauri build -- --bundles app,dmg
    ```
 
-3. `scripts/release.sh <version>` writes `latest.json` and uploads `Utter.dmg`, `Utter.app.tar.gz`,
+3. `scripts/release.sh 1.1 notes.md` writes `latest.json` and uploads `Utter.dmg`, `Utter.app.tar.gz`,
    its `.sig` and `latest.json` to a new GitHub release. Installed copies of Utter find it within
    6 hours (or at once with **Check for Updates…**) and update in one click.
 

@@ -30,7 +30,7 @@ use serde_json::json;
 /// same dictations it kept self-corrections, lists and questions just as
 /// well, at 2 to 4 times the speed; it splits paragraphs less often.
 pub const MODEL_FILE: &str = "Qwen3-1.7B-Q4_K_M.gguf";
-pub const MODEL_URL: &str = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf";
+pub const MODEL_URL: &str = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf";
 pub const MODEL_BYTES: u64 = 1_107_409_472;
 
 /// Stands for Apple's on-device model where a model file is expected.

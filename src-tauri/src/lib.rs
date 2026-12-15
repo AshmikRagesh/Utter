@@ -620,6 +620,13 @@ pub(crate) fn load_model_in_background(app: &AppHandle) {
 
 // ---------- commands for the settings window ----------
 
+/// How a version is shown to people: "1.0", "1.4", "2.0". Releases are
+/// semver underneath (1.4.0), as the updater needs; the ".0" is dropped.
+/// A rare emergency fix keeps its third number: "1.4.1".
+pub fn version_name(semver: &str) -> String {
+    semver.strip_suffix(".0").filter(|v| v.contains('.')).unwrap_or(semver).to_string()
+}
+
 /// Async, so it runs off the main thread: the main thread also hears the
 /// talk key, and reading the mics or a busy lock here must never hold it up.
 #[tauri::command]
@@ -629,7 +636,7 @@ async fn get_status(app: AppHandle) -> Status {
     // Read once: locking it twice in one statement would deadlock.
     let languages = state.languages.lock().unwrap().clone();
     Status {
-        version: app.package_info().version.to_string(),
+        version: version_name(&app.package_info().version.to_string()),
         update: update::available(),
         phase: if recording { Phase::Recording } else { Phase::Idle },
         model_downloaded: model::all_installed(&app),
@@ -847,7 +854,7 @@ fn diagnostics(app: &AppHandle, state: &AppState) -> (String, usize) {
     let tail = &lines[lines.len().saturating_sub(400)..];
     let report = format!(
         "Utter {}\nmacOS {} ({})\n{}, {:.0} GB memory\nModels downloaded: {}, speech ready: {}\nLanguages: {}\nEnglish letters: {}\nMicrophone: {}\nSmart formatting: {}\n\n--- log (last {} lines) ---\n{}\n",
-        app.package_info().version,
+        version_name(&app.package_info().version.to_string()),
         run("sw_vers", &["-productVersion"]),
         run("uname", &["-m"]),
         run("sysctl", &["-n", "machdep.cpu.brand_string"]),
@@ -892,7 +899,7 @@ fn send_feedback(
     let mut body = format!(
         "**{label}**\n\n{}\n\n---\nUtter {} · macOS {macos}\n",
         details.trim(),
-        app.package_info().version
+        version_name(&app.package_info().version.to_string())
     );
     if diagnostics {
         let (report, _) = self::diagnostics(&app, &state);
@@ -1110,5 +1117,16 @@ mod stats_tests {
         assert_eq!(super::word_count("ok [music] fine"), 2);
         assert_eq!(super::word_count("ഞാൻ നാളെ വരാം"), 3);
         assert_eq!(super::word_count("  "), 0);
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    #[test]
+    fn names() {
+        assert_eq!(super::version_name("1.0.0"), "1.0");
+        assert_eq!(super::version_name("1.4.0"), "1.4");
+        assert_eq!(super::version_name("2.0.0"), "2.0");
+        assert_eq!(super::version_name("1.4.1"), "1.4.1");
     }
 }
