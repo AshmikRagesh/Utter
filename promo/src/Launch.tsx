@@ -622,8 +622,8 @@ const UI: [string, number, number][] = [
 
 const Sound: React.FC = () => (
   <>
-    {/* The wave plays silently: only the music and the interface sounds are heard. */}
-    <Audio src={staticFile("sfx/music.wav")} volume={0.42} />
+    {/* Music: an original Afro tech groove (scripts/afrotech.mjs), plus the interface sounds. */}
+    <Audio src={staticFile("sfx/afrotech.wav")} volume={0.5} />
     {UI.map(([file, at, volume], i) => (
       <Sequence key={i} from={at} layout="none">
         <Audio src={staticFile(`sfx/${file}`)} volume={volume} />
