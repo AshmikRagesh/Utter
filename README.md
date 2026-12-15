@@ -213,7 +213,7 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
-Stats in [Geist Mono](https://github.com/vercel/geist-font) (OFL). Smart formatting by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
+Smart formatting by [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT) with
 [Qwen3 1.7B](https://huggingface.co/Qwen/Qwen3-1.7B) (Apache 2.0), or Apple's on-device model. Voice
 detection by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT), via
 [whisper.cpp](https://github.com/ggerganov/whisper.cpp) (MIT).
