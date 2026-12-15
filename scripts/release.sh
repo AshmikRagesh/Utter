@@ -24,7 +24,7 @@ grep -q "\"version\": \"$VERSION\"" src-tauri/tauri.conf.json || { echo "tauri.c
 # Opened), before anyone reaches the app; an unsigned one opens, and macOS
 # checks only the app inside (which stays signed). Same layout, same files.
 hdiutil convert "$B/dmg/Utter_${VERSION}_aarch64.dmg" -format UDZO -imagekey zlib-level=9 -o "$OUT/Utter.dmg" >/dev/null
-codesign -dv "$OUT/Utter.dmg" 2>&1 | grep -q "not signed at all" || { echo "Utter.dmg is still signed"; exit 1; }
+[[ $(codesign -dv "$OUT/Utter.dmg" 2>&1 || true) == *"not signed at all"* ]] || { echo "Utter.dmg is still signed"; exit 1; }
 cp "$B/macos/Utter.app.tar.gz" "$OUT/Utter.app.tar.gz"
 cp "$B/macos/Utter.app.tar.gz.sig" "$OUT/Utter.app.tar.gz.sig"
 
