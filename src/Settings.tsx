@@ -126,7 +126,7 @@ export function Settings(props: Props) {
       </Group>
 
       <footer className="about">
-        <p>Utter 0.1.0 · Free for everyone</p>
+        <p>Utter {status.version} · Free for everyone</p>
         <details>
           <summary>Open-source credits</summary>
           <p className="credits">

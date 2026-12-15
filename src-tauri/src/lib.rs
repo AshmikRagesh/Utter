@@ -11,6 +11,7 @@ pub mod paste;
 pub mod store;
 pub mod transcribe;
 pub mod vad;
+pub mod update;
 pub mod xlit;
 
 use std::sync::{Mutex, OnceLock};
@@ -236,6 +237,10 @@ struct AppState {
 #[derive(Serialize)]
 struct Status {
     phase: Phase,
+    /// This version of Utter, for Settings.
+    version: String,
+    /// A newer version that can be installed.
+    update: Option<String>,
     model_downloaded: bool,
     model_ready: bool,
     model_loading: bool,
@@ -617,6 +622,8 @@ fn get_status(app: AppHandle, state: State<AppState>) -> Status {
     // Read once: locking it twice in one statement would deadlock.
     let languages = state.languages.lock().unwrap().clone();
     Status {
+        version: app.package_info().version.to_string(),
+        update: update::available(),
         phase: if recording { Phase::Recording } else { Phase::Idle },
         model_downloaded: model::all_installed(&app),
         model_ready: state.engine.is_loaded(&languages),
@@ -929,9 +936,10 @@ fn build_tray(app: &tauri::App, shortcuts: &Shortcuts) -> tauri::Result<()> {
 
     let open = MenuItem::with_id(app, "open", "Open Utter", true, None::<&str>)?;
     let feedback = MenuItem::with_id(app, "feedback", "Send Feedback…", true, None::<&str>)?;
+    let updates = MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Utter", true, Some("CmdOrCtrl+Q"))?;
-    let menu = Menu::with_items(app, &[&open, &feedback, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &feedback, &updates, &separator, &quit])?;
     let mut tray = TrayIconBuilder::with_id("utter")
         .tooltip(tray_tooltip(shortcuts))
         .menu(&menu)
@@ -941,6 +949,10 @@ fn build_tray(app: &tauri::App, shortcuts: &Shortcuts) -> tauri::Result<()> {
             "feedback" => {
                 show_main_window(app);
                 let _ = app.emit("open-feedback", ());
+            }
+            "updates" => {
+                show_main_window(app);
+                update::check_from_menu(app);
             }
             "quit" => app.exit(0),
             _ => {}
@@ -962,6 +974,7 @@ fn build_tray(app: &tauri::App, shortcuts: &Shortcuts) -> tauri::Result<()> {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Closing the window hides it; Utter keeps listening for the talk key.
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -1042,6 +1055,7 @@ pub fn run() {
             download_missing(app.handle());
             run_test_dictations();
             build_tray(app, &shortcuts)?;
+            update::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1062,6 +1076,7 @@ pub fn run() {
             open_keyboard_settings,
             copy_diagnostics,
             send_feedback,
+            update::install_update,
             allow_microphone
         ])
         .build(tauri::generate_context!())

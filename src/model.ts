@@ -26,6 +26,10 @@ export type Status = {
   model_ready: boolean;
   model_loading: boolean;
   history: Entry[];
+  /** This version of Utter. */
+  version: string;
+  /** A newer version of Utter that can be installed, or null. */
+  update: string | null;
   /** Every dictation ever, for the stats (see Tally). */
   tally: Tally[];
   /** Codes of the languages Utter listens for: the automatic ones and those you added. */

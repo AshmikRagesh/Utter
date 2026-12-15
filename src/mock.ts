@@ -39,6 +39,8 @@ let status: Status = {
   model_ready: !params.has("setup"),
   model_loading: false,
   history: sampleHistory(),
+  version: "0.1.1",
+  update: params.has("update") ? "0.1.2" : null,
   tally: sampleHistory().map(tallyOf),
   languages: ["en", "hi", "bn", "ta", "te", "kn", "ml", "gu", "pa", "or"],
   added_languages: params.has("empty") || params.has("setup") ? [] : ["mr"],
@@ -132,6 +134,8 @@ export async function mockCall(command: string, args?: Record<string, unknown>):
       return;
     case "set_duck":
       status = { ...status, duck: args?.on as boolean };
+      return;
+    case "install_update":
       return;
     case "send_feedback":
       return;

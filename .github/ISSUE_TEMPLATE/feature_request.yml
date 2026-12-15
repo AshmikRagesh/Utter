@@ -1,0 +1,17 @@
+name: Feature or improvement
+description: Something Utter should do, or do better.
+title: "[Feature request] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: What should Utter do, or what could be better?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would you use it for?
+      description: How do you do it today? A real example helps a lot.

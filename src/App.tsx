@@ -29,7 +29,11 @@ const UNDO_MS = 5000;
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [history, setHistory] = useState<Entry[]>([]);
-  const [page, setPage] = useState<Page>("home");
+  // In a browser (npm run dev), ?page=settings opens that page: for screenshots.
+  const [page, setPage] = useState<Page>(() => {
+    const asked = "__TAURI_INTERNALS__" in window ? null : new URLSearchParams(location.search).get("page");
+    return asked === "dictionary" || asked === "settings" ? asked : "home";
+  });
   const [download, setDownload] = useState<number | null>(null);
   /** Why the last download stopped, in words (no space, no internet). */
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -82,6 +86,8 @@ export default function App() {
       on<string>("app-error", (text) => showToast({ text, tone: "error" })),
       on("model-ready", () => refresh()),
       on("open-feedback", () => setFeedback(true)),
+      on<string>("app-info", (text) => showToast({ text })),
+      on("update-available", () => refresh()),
     ];
     // Coming back from System Settings: pick up new permissions right away.
     window.addEventListener("focus", refresh);
@@ -230,7 +236,10 @@ export default function App() {
             </li>
           ))}
         </ul>
-        <div className="sidebar-foot">{status && <StatusCard status={status} />}</div>
+        <div className="sidebar-foot">
+          {status?.update && <UpdateCard version={status.update} onError={(text) => showToast({ text, tone: "error" })} />}
+          {status && <StatusCard status={status} />}
+        </div>
       </nav>
 
       <main className="panel">
@@ -288,6 +297,31 @@ export default function App() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** A newer Utter is ready: one click downloads it and restarts. */
+function UpdateCard({ version, onError }: { version: string; onError: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const install = async () => {
+    setBusy(true);
+    try {
+      await call("install_update");
+    } catch (e) {
+      setBusy(false);
+      onError(String(e));
+    }
+  };
+  return (
+    <div className="update-card" role="status">
+      <div>
+        <strong>Utter {version} is ready</strong>
+        <span>{busy ? "Downloading… Utter restarts by itself." : "Installs in under a minute."}</span>
+      </div>
+      <button className="btn primary" disabled={busy} onClick={install}>
+        {busy ? "Updating…" : "Update"}
+      </button>
     </div>
   );
 }
