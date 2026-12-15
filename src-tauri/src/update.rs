@@ -31,7 +31,10 @@ pub fn start(app: &AppHandle) {
 
 /// Whether there's a newer version; tells the window if so.
 async fn check(app: &AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    let updater = app.updater().map_err(|e| {
+        crate::log!("update: no updater ({e})");
+        e.to_string()
+    })?;
     match updater.check().await {
         Ok(Some(update)) => {
             crate::log!("update: {} available", update.version);
@@ -39,7 +42,10 @@ async fn check(app: &AppHandle) -> Result<Option<String>, String> {
             let _ = app.emit("update-available", update.version.clone());
             Ok(Some(update.version))
         }
-        Ok(None) => Ok(None),
+        Ok(None) => {
+            crate::log!("update: up to date");
+            Ok(None)
+        }
         Err(e) => {
             crate::log!("update: check failed ({e})");
             Err(e.to_string())
