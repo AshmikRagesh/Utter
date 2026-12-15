@@ -1146,17 +1146,44 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 20px;
-  font-family: "Geist Mono", ui-monospace, "SF Mono", monospace;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
+  min-height: 24px;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
-.stat-label .flame {
-  color: #ff9f0a;
+/* A small tinted tile on the right of a card's heading. */
+.stat-chip {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--raise-2);
+  color: var(--ink-3);
+  flex: none;
+  padding: 0;
+}
+
+.stat-chip svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stat-chip.blue {
+  background: rgba(100, 210, 255, 0.13);
+  color: var(--accent);
+}
+
+.stat-chip.violet {
+  background: rgba(191, 90, 242, 0.15);
+  color: #d49cff;
+}
+
+.stat-chip.amber {
+  background: rgba(255, 159, 10, 0.15);
 }
 
 .stat-value {
@@ -1188,7 +1215,10 @@ kbd {
 }
 
 .trend {
-  padding: 2px 7px;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--raise-2);
   color: var(--ink-2);

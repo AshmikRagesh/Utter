@@ -124,6 +124,35 @@ export const FlameIcon = icon(
   <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />,
 );
 
+/** Filled flame for the streak tag: warm gradient, lit or grey. */
+export function StreakFlame({ lit }: { lit: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden>
+      <defs>
+        <linearGradient id="flame-fill" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0" stopColor={lit ? "#ff6a00" : "#8e8e93"} />
+          <stop offset="1" stopColor={lit ? "#ffc53d" : "#c7c7cc"} />
+        </linearGradient>
+      </defs>
+      <path
+        fill="url(#flame-fill)"
+        d="M12.6 1.8c.4 2.9 2 5 3.8 6.9 1.9 2 3.6 4.1 3.6 7.1A8 8 0 0 1 12 22a8 8 0 0 1-8-8c0-2.3 1-4.3 2.4-5.8.3-.3.8-.1.8.3.1 1.5.8 2.7 2 3.4.2-3.9 1.4-7.2 2.7-9.8.2-.5.6-.6.7-.3z"
+      />
+      <path fill={lit ? "#fff3c4" : "#e5e5ea"} opacity="0.9" d="M12 21a4 4 0 0 1-4-4c0-1.9 1.4-3.4 2.6-4.9.3-.4.9-.2.9.3.1 1.2.7 2 1.6 2.4.3-1 .8-1.6 1.3-2 .3-.2.7 0 .7.3.4 1.1.9 2.3.9 3.9a4 4 0 0 1-4 4z" />
+    </svg>
+  );
+}
+
+export const WaveIcon = icon(
+  <>
+    <path d="M4 10v4" />
+    <path d="M8 6v12" />
+    <path d="M12 3v18" />
+    <path d="M16 7v10" />
+    <path d="M20 10v4" />
+  </>,
+);
+
 export const GaugeIcon = icon(
   <>
     <path d="m12 14 4-4" />

@@ -24,7 +24,9 @@ import {
   CloseIcon,
   CopyIcon,
   AccessibilityIcon,
-  FlameIcon,
+  GaugeIcon,
+  StreakFlame,
+  WaveIcon,
   GlobeIcon,
   MicIcon,
   SearchIcon,
@@ -446,6 +448,7 @@ function StatsCard({ stats }: { stats: Stats }) {
     <section className="card stats">
       <Stat
         label="Words dictated"
+        tag={<span className="stat-chip blue"><WaveIcon size={13} strokeWidth={2.2} /></span>}
         value={compact(stats.words)}
         caption={
           stats.words === 0
@@ -457,6 +460,7 @@ function StatsCard({ stats }: { stats: Stats }) {
       />
       <Stat
         label="Speaking pace"
+        tag={<span className="stat-chip violet"><GaugeIcon size={13} strokeWidth={2.2} /></span>}
         value={stats.wpm ? String(stats.wpm) : "–"}
         unit={stats.wpm ? "wpm" : undefined}
         caption={pace >= 1.2 ? `${pace.toFixed(1)}× faster than typing` : "Words per minute"}
@@ -466,7 +470,11 @@ function StatsCard({ stats }: { stats: Stats }) {
         value={String(stats.streak)}
         unit={stats.streak === 1 ? "day" : "days"}
         caption={streakCaption}
-        tag={stats.talkedToday && stats.streak > 0 ? <FlameIcon size={14} className="flame" /> : undefined}
+        tag={
+          <span className={`stat-chip ${stats.talkedToday && stats.streak > 0 ? "amber" : ""}`}>
+            <StreakFlame lit={stats.talkedToday && stats.streak > 0} />
+          </span>
+        }
       />
     </section>
   );
