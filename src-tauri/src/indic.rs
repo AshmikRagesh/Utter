@@ -55,6 +55,10 @@ pub static INDIC: Lazy<Indic> = Lazy::new(Indic::default);
 pub struct Indic {
     dir: OnceCell<PathBuf>,
     model: Mutex<Option<Model>>,
+    /// Mirrors `model.is_some()`, readable without waiting: a dictation
+    /// holds the model's lock while it runs, and the main thread (which
+    /// also hears the talk key) must never wait for one.
+    loaded: std::sync::atomic::AtomicBool,
 }
 
 impl Indic {
@@ -68,7 +72,7 @@ impl Indic {
     }
 
     pub fn is_loaded(&self) -> bool {
-        self.model.lock().unwrap().is_some()
+        self.loaded.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Loads the model if it isn't yet (a couple of seconds).
@@ -78,6 +82,7 @@ impl Indic {
             let dir = self.dir.get().ok_or_else(|| anyhow!("No folder for the Indian languages model"))?;
             let started = std::time::Instant::now();
             *model = Some(Model::load(dir)?);
+            self.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
             crate::log!("Indian languages model ready in {} ms", started.elapsed().as_millis());
         }
         Ok(())
@@ -85,6 +90,7 @@ impl Indic {
 
     pub fn unload(&self) {
         self.model.lock().unwrap().take();
+        self.loaded.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Writes `audio` (16 kHz mono) down in each of `codes`, with how sure

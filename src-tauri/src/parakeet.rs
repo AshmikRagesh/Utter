@@ -38,6 +38,10 @@ pub static PARAKEET: Lazy<Parakeet> = Lazy::new(Parakeet::default);
 pub struct Parakeet {
     dir: OnceCell<PathBuf>,
     model: Mutex<Option<Model>>,
+    /// Mirrors `model.is_some()`, readable without waiting: a dictation
+    /// holds the model's lock while it runs, and the main thread (which
+    /// also hears the talk key) must never wait for one.
+    loaded: std::sync::atomic::AtomicBool,
 }
 
 /// What to download: (url, file name in the Parakeet folder). The big
@@ -64,7 +68,7 @@ impl Parakeet {
     }
 
     pub fn is_loaded(&self) -> bool {
-        self.model.lock().unwrap().is_some()
+        self.loaded.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Loads the model if it isn't yet (a couple of seconds).
@@ -74,6 +78,7 @@ impl Parakeet {
             let dir = self.dir.get().ok_or_else(|| anyhow!("No folder for Parakeet"))?;
             let started = std::time::Instant::now();
             *model = Some(Model::load(dir)?);
+            self.loaded.store(true, std::sync::atomic::Ordering::SeqCst);
             crate::log!("Parakeet ready in {} ms", started.elapsed().as_millis());
         }
         Ok(())
@@ -81,6 +86,7 @@ impl Parakeet {
 
     pub fn unload(&self) {
         self.model.lock().unwrap().take();
+        self.loaded.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// `audio` is 16 kHz mono English. `previous` is what came just before

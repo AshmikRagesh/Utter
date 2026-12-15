@@ -423,10 +423,14 @@ extern "C" fn on_stop(transcribe: bool) {
     match std::mem::replace(&mut *rec, Rec::None) {
         Rec::Running(recording, session) => {
             drop(rec);
+            let captured = recording.stop();
             // The live thread stops after the piece it's on; what it wrote down
-            // for good doesn't need transcribing again.
-            let progress = session.map(live::Session::finish).unwrap_or_default();
-            finish(recording.stop(), progress, transcribe, stopped);
+            // for good doesn't need transcribing again. Waiting for it happens
+            // off the main thread, which must stay free to hear the talk key.
+            std::thread::spawn(move || {
+                let progress = session.map(live::Session::finish).unwrap_or_default();
+                finish(captured, progress, transcribe, stopped);
+            });
         }
         Rec::Starting { .. } => *rec = Rec::Starting { stop: Some(transcribe) },
         Rec::None => {
@@ -616,8 +620,11 @@ pub(crate) fn load_model_in_background(app: &AppHandle) {
 
 // ---------- commands for the settings window ----------
 
+/// Async, so it runs off the main thread: the main thread also hears the
+/// talk key, and reading the mics or a busy lock here must never hold it up.
 #[tauri::command]
-fn get_status(app: AppHandle, state: State<AppState>) -> Status {
+async fn get_status(app: AppHandle) -> Status {
+    let state = app.state::<AppState>();
     let recording = !matches!(*state.rec.lock().unwrap(), Rec::None);
     // Read once: locking it twice in one statement would deadlock.
     let languages = state.languages.lock().unwrap().clone();
