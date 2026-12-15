@@ -764,6 +764,18 @@ extension Controller {
                 self.receiveLive(said.dropLast(3).joined(separator: " ") + "\u{1F}" + said.suffix(3).joined(separator: " "))
             }
         }
+        // For the README's pictures: `defaults write app.utter.desktop
+        // utter.snapshot /some/file.png` saves the island once it's settled.
+        // Utter draws its own window here, so this needs no screen recording.
+        if let path = UserDefaults.standard.string(forKey: "utter.snapshot") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (state == "live" ? 6 : 2.5)) { [weak self] in
+                guard let view = self?.panel?.contentView,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                log("preview: saved \(path)")
+            }
+        }
         closeWork = after(20) { [weak self] in
             voice.invalidate()
             self?.close()

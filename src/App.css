@@ -1139,18 +1139,32 @@ kbd {
   border-top: 1px solid var(--line);
 }
 
+/* One hierarchy for every number on the right: label, then the number,
+   then a quieter line that explains it. */
 .stat-label {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 20px;
+  font-family: "Geist Mono", ui-monospace, "SF Mono", monospace;
+  font-size: 11px;
   font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--ink-3);
 }
 
+.stat-label .flame {
+  color: #ff9f0a;
+}
+
 .stat-value {
-  margin-top: 6px;
-  font-size: 26px;
+  display: flex;
+  align-items: baseline;
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 28px;
   font-weight: 650;
   letter-spacing: -0.025em;
   line-height: 1.1;
@@ -1166,54 +1180,36 @@ kbd {
 }
 
 .stat-caption {
-  margin-top: 4px;
+  margin-top: 5px;
   font-size: 12px;
+  line-height: 1.35;
   color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
 }
 
-.stat.hot .stat-label svg {
-  color: #ff9f0a;
+.trend {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--raise-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
 }
+
+.trend.up {
+  background: rgba(50, 215, 75, 0.14);
+  color: var(--green);
+}
+
 
 .week {
   padding: 16px 16px 12px;
 }
 
 .week-head {
-  display: grid;
-  gap: 2px;
-}
-
-.week-head h3 {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-3);
-}
-
-.week-total {
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-
-.week-total small {
-  margin-left: 5px;
-  font-size: 12.5px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--ink-3);
-}
-
-.week-change {
-  font-size: 12px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.week-change.up {
-  color: var(--ink-2);
+  margin-bottom: 14px;
 }
 
 .week-plot {

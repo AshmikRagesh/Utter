@@ -25,11 +25,9 @@ import {
   CopyIcon,
   AccessibilityIcon,
   FlameIcon,
-  GaugeIcon,
   GlobeIcon,
   MicIcon,
   SearchIcon,
-  TextIcon,
   TrashIcon,
 } from "./icons";
 
@@ -447,7 +445,6 @@ function StatsCard({ stats }: { stats: Stats }) {
   return (
     <section className="card stats">
       <Stat
-        Icon={TextIcon}
         label="Words dictated"
         value={compact(stats.words)}
         caption={
@@ -459,32 +456,37 @@ function StatsCard({ stats }: { stats: Stats }) {
         }
       />
       <Stat
-        Icon={GaugeIcon}
         label="Speaking pace"
         value={stats.wpm ? String(stats.wpm) : "–"}
         unit={stats.wpm ? "wpm" : undefined}
         caption={pace >= 1.2 ? `${pace.toFixed(1)}× faster than typing` : "Words per minute"}
       />
       <Stat
-        Icon={FlameIcon}
         label="Day streak"
         value={String(stats.streak)}
         unit={stats.streak === 1 ? "day" : "days"}
         caption={streakCaption}
-        hot={stats.talkedToday && stats.streak > 0}
+        tag={stats.talkedToday && stats.streak > 0 ? <FlameIcon size={14} className="flame" /> : undefined}
       />
     </section>
   );
 }
 
-function Stat(props: { Icon: typeof TextIcon; label: string; value: string; unit?: string; caption: string; hot?: boolean }) {
-  const { Icon, label, value, unit, caption, hot } = props;
+/** The label on the left, an optional tag on the right, then the number. */
+function Eyebrow({ label, tag }: { label: string; tag?: ReactNode }) {
   return (
-    <div className={`stat${hot ? " hot" : ""}`}>
-      <div className="stat-label">
-        <Icon size={14} />
-        <span>{label}</span>
-      </div>
+    <div className="stat-label">
+      <span>{label}</span>
+      {tag}
+    </div>
+  );
+}
+
+function Stat(props: { label: string; value: string; unit?: string; caption: string; tag?: ReactNode }) {
+  const { label, value, unit, caption, tag } = props;
+  return (
+    <div className="stat">
+      <Eyebrow label={label} tag={tag} />
       <div className="stat-value">
         {value}
         {unit && <small>{unit}</small>}
@@ -504,27 +506,35 @@ function WeekChart({ week, lastWeekWords }: { week: Stats["week"]; lastWeekWords
   const average = activeDays ? total / activeDays : 0;
   const longDay = (ms: number) => new Date(ms).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
   const change = lastWeekWords > 0 ? Math.round(((total - lastWeekWords) / lastWeekWords) * 100) : null;
+  // The change is a badge beside the total; the line under it says what it's compared with.
+  const badge =
+    change === null || total === 0
+      ? null
+      : change === 0
+        ? "Same"
+        : change >= 100
+          ? `↑ ${(total / lastWeekWords).toFixed(1)}×`
+          : `${change > 0 ? "↑" : "↓"} ${Math.abs(change)}%`;
   const caption =
     total === 0
       ? "Nothing yet this week"
       : change === null
-        ? `${activeDays} of 7 days`
-        : change === 0
-          ? "Same as the week before"
-          : change >= 100
-            ? `${(total / lastWeekWords).toFixed(1)}× the week before`
-            : `${change > 0 ? "↑" : "↓"} ${Math.abs(change)}% vs the week before`;
+        ? `On ${activeDays} of 7 days`
+        : `vs ${compact(lastWeekWords)} the week before`;
   const avgY = Math.round((average / max) * BAR_AREA);
 
   return (
     <section className="card week">
       <div className="week-head">
-        <h3>Last 7 days</h3>
-        <div className="week-total">
+        <Eyebrow
+          label="Last 7 days"
+          tag={badge && <span className={`trend${change! > 0 ? " up" : ""}`}>{badge}</span>}
+        />
+        <div className="stat-value">
           {compact(total)}
           <small>words</small>
         </div>
-        <span className={`week-change${change !== null && change > 0 ? " up" : ""}`}>{caption}</span>
+        <div className="stat-caption">{caption}</div>
       </div>
       <div className="week-plot" onMouseLeave={() => setHover(null)}>
         {activeDays > 1 && (
