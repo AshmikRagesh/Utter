@@ -5,28 +5,63 @@ import AVFoundation
 
 enum Focus {
     /// Electron/Chromium apps only expose their text boxes once asked to.
+    /// Electron listens for AXManualAccessibility; Chrome and the other
+    /// Chromium browsers for AXEnhancedUserInterface. That one is only sent to
+    /// browsers: some native apps animate their windows oddly with it on.
     static func enableAccessibility(for pid: pid_t) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if let running = NSRunningApplication(processIdentifier: pid), isBrowser(running) {
+            AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
     }
 
     /// Why the last `editableFocus()` answered the way it did, for the log.
     static var lastReason = ""
 
+    private static let browserIDs: [String] = [
+        "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser.",
+        "org.chromium.", "com.vivaldi.", "com.operasoftware.", "com.apple.Safari", "org.mozilla.",
+        "app.zen-browser.", "com.openai.atlas", "ai.perplexity.comet", "com.kagi.kagimacOS",
+    ]
+
+    static func isBrowser(_ app: NSRunningApplication) -> Bool {
+        guard let id = app.bundleIdentifier else { return false }
+        return browserIDs.contains { id.hasPrefix($0) }
+    }
+
+    /// A browser, or an app built on web pages (Electron, Chromium Embedded).
+    /// Their pages often don't say which box has focus, especially the first
+    /// time they're asked, so a vague answer from them isn't a "no".
+    static func showsWebPages(_ app: NSRunningApplication?) -> Bool {
+        guard let app else { return false }
+        if isBrowser(app) { return true }
+        guard let frameworks = app.bundleURL?.appendingPathComponent("Contents/Frameworks"),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: frameworks.path) else { return false }
+        return names.contains { $0.hasPrefix("Electron") || $0.contains("Chromium") || $0.hasSuffix("Framework.framework") && $0.contains("Chrome") }
+    }
+
     /// true: a text field has focus. false: nothing editable does, so show
-    /// the copy card. nil: the app didn't answer; paste anyway.
+    /// the copy card. nil: can't tell; paste anyway (and keep the text on
+    /// the clipboard).
     static func editableFocus() -> Bool? {
-        let name = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown app"
-        let system = AXUIElementCreateSystemWide()
-        var value: CFTypeRef?
-        let error = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
-        guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
-            lastReason = "\(name): no focused element (AX \(error.rawValue))"
-            // .noValue means the app says nothing has focus. Any other error
-            // means it didn't answer at all.
-            return error == .noValue ? false : nil
+        let front = NSWorkspace.shared.frontmostApplication
+        let name = front?.bundleIdentifier ?? "unknown app"
+        let web = showsWebPages(front)
+        var (found, error) = focusedElementWithError(front)
+        if found == nil, web, let pid = front?.processIdentifier {
+            // Chrome answers "nothing" until its accessibility tree is built;
+            // asking for it and trying again usually gets the real answer.
+            enableAccessibility(for: pid)
+            (found, error) = focusedElementWithError(front)
         }
-        let element = value as! AXUIElement
+        guard let element = found else {
+            lastReason = "\(name): no focused element (AX \(error.rawValue))"
+            // .noValue means the app says nothing has focus, which a browser
+            // also says while a search box is focused. Any other error means
+            // it didn't answer at all.
+            return error == .noValue && !web ? false : nil
+        }
 
         let role = stringAttribute(element, kAXRoleAttribute) ?? "no role"
         lastReason = "\(name): \(role)"
@@ -43,18 +78,40 @@ enum Focus {
            settable.boolValue {
             return true
         }
-        // A web page, button, list or anything else that isn't editable:
-        // pasting would go nowhere (Chrome reports the page as AXWebArea
-        // when no field is clicked).
-        return role == "no role" ? nil : false
+        if role == "no role" { return nil }
+        // The page itself or a plain box on it: browsers report this for
+        // ChatGPT's, YouTube's and Google's search and chat boxes too, so
+        // it's no proof the paste would go nowhere.
+        if web, ["AXWebArea", "AXGroup", "AXGenericElement", "AXUnknown", "AXScrollArea"].contains(role) {
+            lastReason += " (web page, pasting anyway)"
+            return nil
+        }
+        // A button, list or anything else that isn't editable: pasting
+        // would go nowhere.
+        return false
     }
 
     private static func focusedElement() -> AXUIElement? {
+        focusedElementWithError(NSWorkspace.shared.frontmostApplication).0
+    }
+
+    /// The focused element, asked of the whole system and, if that doesn't
+    /// answer, of the frontmost app itself (Chromium often only answers that).
+    private static func focusedElementWithError(_ front: NSRunningApplication?) -> (AXUIElement?, AXError) {
         var value: CFTypeRef?
-        let system = AXUIElementCreateSystemWide()
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        var error = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &value)
+        if error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() {
+            return ((value as! AXUIElement), .success)
+        }
+        guard let pid = front?.processIdentifier else { return (nil, error) }
+        var appValue: CFTypeRef?
+        let appError = AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString, &appValue)
+        if appError == .success, let appValue, CFGetTypeID(appValue) == AXUIElementGetTypeID() {
+            return ((appValue as! AXUIElement), .success)
+        }
+        // Keep the more telling of the two errors.
+        if error != .noValue { error = appError }
+        return (nil, error)
     }
 
     /// The character just before the text cursor, if the app will say.
