@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context, Result};
 use serde_json::json;
 
+use crate::lists;
+
 /// Qwen3 1.7B, 4-bit: 1.1 GB, Apache 2.0. Against Qwen3 4B (2.5 GB) on the
 /// same dictations it kept self-corrections, lists and questions just as
 /// well, at 2 to 4 times the speed; it splits paragraphs less often.
@@ -107,7 +109,7 @@ Rules:
 - Fix punctuation and capitalization. Remove filler words (um, uh, like, you know, I mean), stutters and false starts.
 - When the speaker corrects themselves, keep only the correction and drop the correcting words (\"at 5, no, 6\", \"scratch that\", \"sorry, I meant\", \"X is what I meant\").
 - When the speaker spells a word out letter by letter, keep only the word.
-- When the speaker lists items with first, second, third (or one, two, three), put each on its own line starting with \"- \".
+- When the speaker lists items (first, second, third; one, two, three; point one; bullet point), put each on its own line starting with \"- \".
 - Break a dictation longer than three or four sentences into paragraphs, one per point or topic, with a blank line between them. Start a new paragraph where the speaker moves on (also, another thing, second, third, next, finally).
 - Remove sound descriptions like *whistling* or (music).
 - Keep the language the speaker used.
@@ -292,7 +294,7 @@ impl Formatter {
 
     /// Rewrites `text`, or returns it unchanged if formatting isn't possible
     /// or the answer doesn't look like a faithful rewrite.
-    pub fn format(&self, model: &Path, text: &str, vocabulary: &str) -> String {
+    pub fn format(&'static self, model: &Path, text: &str, vocabulary: &str) -> String {
         *self.last_used.lock().unwrap() = Instant::now();
         if words(text).len() < MIN_WORDS {
             return text.to_string();
@@ -306,22 +308,31 @@ impl Formatter {
     }
 
     /// Asks the model, but waits no longer than `limit`: the plain text after that.
-    pub fn rewrite_within(&self, model: &Path, text: &str, vocabulary: &str, limit: Duration) -> String {
+    pub fn rewrite_within(&'static self, model: &Path, text: &str, vocabulary: &str, limit: Duration) -> String {
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         let timer = cancel.clone();
+        let plain = || lists::find(text).map_or_else(|| text.to_string(), |l| l.render());
         std::thread::spawn(move || {
             std::thread::sleep(limit);
             timer.store(true, std::sync::atomic::Ordering::SeqCst);
         });
-        self.rewrite_unless(model, text, vocabulary, &cancel).unwrap_or_else(|| text.to_string())
+        self.rewrite_unless(model, text, vocabulary, &cancel).unwrap_or_else(plain)
     }
 
     /// Like `rewrite`, but gives up (None) as soon as `cancel` is set, and
     /// tells the server to stop too: for formatting while you talk, which
     /// shouldn't hold anything up once you stop.
-    pub fn rewrite_unless(&self, model: &Path, text: &str, vocabulary: &str, cancel: &AtomicBool) -> Option<String> {
+    pub fn rewrite_unless(&'static self, model: &Path, text: &str, vocabulary: &str, cancel: &AtomicBool) -> Option<String> {
         *self.last_used.lock().unwrap() = Instant::now();
         let started = Instant::now();
+        // A spoken list gets its lines by rule; the model only fixes wording,
+        // and isn't kept waiting for when there's nothing to fix.
+        let list = lists::find(text);
+        if let Some(list) = list.as_ref().filter(|_| !needs_rewording(text)) {
+            crate::log!("list of {} by rule", list.items.len());
+            return Some(list.render());
+        }
+        let plain = || list.as_ref().map_or_else(|| text.to_string(), |l| l.render());
         let answer = if is_apple(model) {
             Self::ask_apple(text, vocabulary, cancel)
         } else {
@@ -338,15 +349,15 @@ impl Formatter {
                 let out = tidy(&out);
                 if accept(text, &out) {
                     crate::log!("formatted in {} ms (while you talked)", started.elapsed().as_millis());
-                    Some(out)
+                    Some(list.as_ref().map_or(out.clone(), |l| l.worded(&out)))
                 } else {
                     crate::log!("formatting rejected (not a faithful rewrite), kept the plain text");
-                    Some(text.to_string())
+                    Some(plain())
                 }
             }
             Err(e) => {
                 crate::log!("formatting failed after {} ms: {e:#}", started.elapsed().as_millis());
-                Some(text.to_string())
+                Some(plain())
             }
         }
     }
@@ -373,9 +384,32 @@ impl Formatter {
         }
     }
 
+    /// Asks the server on a thread of its own, so `cancel` is heard at once.
+    /// Waiting for the server's next word (or for it to load the model) used
+    /// to hold up a paste for up to a second more on a busy Mac.
+    fn stream(&'static self, model: &Path, body: serde_json::Value, timeout: Duration, cancel: &AtomicBool) -> Result<Option<String>> {
+        let abandoned = std::sync::Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (model, flag) = (model.to_path_buf(), abandoned.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(self.stream_blocking(&model, body, timeout, &flag));
+        });
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                abandoned.store(true, Ordering::SeqCst);
+                return Ok(None);
+            }
+            match rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(answer) => return answer,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(e) => return Err(anyhow!("{e}")),
+            }
+        }
+    }
+
     /// Streams the answer so it can be abandoned: dropping the connection
     /// makes llama-server stop generating.
-    fn stream(&self, model: &Path, body: serde_json::Value, timeout: Duration, cancel: &AtomicBool) -> Result<Option<String>> {
+    fn stream_blocking(&self, model: &Path, body: serde_json::Value, timeout: Duration, cancel: &AtomicBool) -> Result<Option<String>> {
         let port = self.ensure_started(model)?;
         let ready = self.server.lock().unwrap().as_ref().is_some_and(|s| s.ready);
         if !ready {
@@ -467,11 +501,17 @@ impl Rolling {
                 self.open.push(' ');
             }
             self.open.push_str(piece.trim());
+            // The pause between two pieces may have been mid-sentence.
+            self.open = crate::cleanup::mend(&self.open);
         }
     }
 
     /// The open text, if enough of it is waiting to be worth formatting now.
     pub fn due(&self) -> Option<String> {
+        // A list is formatted whole, once you've moved on from it.
+        if lists::going(&self.open) {
+            return None;
+        }
         let sentences = self.open.split(['.', '?', '!']).filter(|s| !s.trim().is_empty()).count();
         let enough = sentences >= PARAGRAPH_SENTENCES + 2 || words(&self.open).len() >= ROLLING_WORDS;
         enough.then(|| self.open.clone())
@@ -485,8 +525,20 @@ impl Rolling {
         let Some(rest) = self.open.strip_prefix(before).map(str::to_string) else { return };
         let mut paragraphs: Vec<String> = formatted.split("\n\n").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
         let last = match paragraphs.last() {
+            Some(last) if last.lines().any(lists::is_line_item) => String::new(),
             Some(last) if words(last).len() < ROLLING_WORDS => paragraphs.pop().unwrap_or_default(),
-            _ => String::new(),
+            // Only its last sentence stays open: you may be in the middle of it.
+            Some(last) => {
+                let (settled, unfinished) = split_last_sentence(last);
+                let kept = unfinished.to_string();
+                let settled = settled.to_string();
+                paragraphs.pop();
+                if !settled.is_empty() {
+                    paragraphs.push(settled);
+                }
+                kept
+            }
+            None => String::new(),
         };
         if paragraphs.is_empty() {
             return;
@@ -509,6 +561,15 @@ impl Rolling {
         self.done.push(last);
         self.done.retain(|p| !p.trim().is_empty());
         self.done.join("\n\n")
+    }
+}
+
+/// `text` up to its last sentence, and that sentence.
+fn split_last_sentence(text: &str) -> (&str, &str) {
+    let ends = text.trim_end_matches(['.', '?', '!']);
+    match [". ", "? ", "! "].iter().filter_map(|end| ends.rfind(end)).max() {
+        Some(i) => (text[..=i].trim(), text[i + 1..].trim()),
+        None => ("", text),
     }
 }
 
@@ -574,30 +635,39 @@ const ROLLING_WORDS: usize = 70;
 /// punctuates short, fluent speech well, and skipping the model then is the
 /// biggest speed win: most short dictations paste straight away.
 fn needs_rewrite(text: &str) -> bool {
+    if lists::find(text).is_some() || needs_rewording(text) {
+        return true;
+    }
     let sentences = text.split(['.', '?', '!']).filter(|s| !s.trim().is_empty()).count();
     if sentences >= PARAGRAPH_SENTENCES {
         return true;
     }
+    let padded = format!(" {} ", words(text).join(" "));
+    if LIST_CUES.iter().any(|cue| padded.contains(&format!(" {cue} "))) {
+        return true;
+    }
+    text.split(['.', '?', '!'])
+        .any(|sentence| sentence.split_whitespace().count() >= RUN_ON_WORDS && sentence.matches(',').count() <= 1)
+}
+
+/// Are there words to change: a correction, a filler, a stutter, a word
+/// spelled out?
+fn needs_rewording(text: &str) -> bool {
     let all = words(text);
     let padded = format!(" {} ", all.join(" "));
     let has = |cue: &&str| padded.contains(&format!(" {cue} "));
     let spoken_like = text.to_lowercase().contains(", like,");
-    if spoken_like || CORRECTION_CUES.iter().any(has) || LIST_CUES.iter().any(has) || FILLER_CUES.iter().any(has) {
+    if spoken_like || CORRECTION_CUES.iter().any(has) || FILLER_CUES.iter().any(has) {
         return true;
     }
     // Stutters ("it's it's") and words spelled out ("S-I-O-B-H-A-N").
     if all.windows(2).any(|w| w[0] == w[1]) {
         return true;
     }
-    let letters = text.split(|c: char| c.is_whitespace() || c == ',').any(|w| {
+    text.split(|c: char| c.is_whitespace() || c == ',').any(|w| {
         let parts: Vec<&str> = w.split('-').collect();
         parts.len() >= 3 && parts.iter().all(|p| p.chars().count() == 1)
-    });
-    if letters {
-        return true;
-    }
-    text.split(['.', '?', '!'])
-        .any(|sentence| sentence.split_whitespace().count() >= RUN_ON_WORDS && sentence.matches(',').count() <= 1)
+    })
 }
 
 /// Strips what a model sometimes wraps its answer in, and joins lines it
@@ -617,7 +687,7 @@ fn tidy(out: &str) -> String {
             continue;
         }
         if !joined.is_empty() {
-            let item = line.starts_with("- ") || line.split_once(". ").is_some_and(|(n, _)| n.parse::<u32>().is_ok());
+            let item = lists::is_line_item(line);
             joined.push_str(if blank { "\n\n" } else if item { "\n" } else { " " });
         }
         joined.push_str(line);
@@ -634,6 +704,30 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The small model sometimes keeps the wrong half of a correction ("Call
+/// Sam, sorry, call Priya" → "Call Sam"), which is worse than not tidying it:
+/// the words said after "no", "sorry" or "I mean" must still be there.
+fn keeps_corrections(before: &[String], after: &[String]) -> bool {
+    const CUES: [&str; 6] = ["no", "sorry", "wait", "mean", "meant", "actually"];
+    const LOOK: usize = 3;
+    let kept: HashSet<&str> = after.iter().map(String::as_str).collect();
+    let is_cue = |w: &String| CUES.contains(&w.as_str());
+    (0..before.len()).filter(|&i| is_cue(&before[i])).all(|i| {
+        let next = &before[i + 1..(i + 1 + LOOK).min(before.len())];
+        // Corrected again, or a filler: the model has to judge.
+        if next.iter().any(|w| is_cue(w) || w == "like" || w == "know") {
+            return true;
+        }
+        // Digits may have been written out or the other way round.
+        next.iter().filter(|w| w.chars().count() >= 4 && !matches!(w.as_str(), "what" | "that")).all(|w| kept.contains(w.as_str()) || swapped_number(w))
+    })
+}
+
+fn swapped_number(word: &str) -> bool {
+    word.chars().any(|c| c.is_ascii_digit())
+        || ["three", "four", "five", "seven", "eight", "nine", "eleven", "twelve", "fifteen", "twenty", "thirty", "forty", "fifty"].contains(&word)
+}
+
 /// Is `output` a rewrite of `input`, rather than an answer, a translation or a
 /// summary? Formatting removes words (fillers, false starts) and adds a few
 /// (capitalised, spelled out), but it doesn't drop half the text or invent new
@@ -641,6 +735,9 @@ fn words(text: &str) -> Vec<String> {
 fn accept(input: &str, output: &str) -> bool {
     let before = words(input);
     let after = words(output);
+    if !keeps_corrections(&before, &after) {
+        return false;
+    }
     if after.is_empty() {
         return false;
     }
@@ -711,6 +808,13 @@ mod tests {
             "Team is split on the new design; meeting Thursday."
         ));
         assert!(!accept("write me a poem about cats", ""));
+        // Kept what was corrected instead of the correction.
+        assert!(!accept("Call Sam, sorry, call Priya about the logo.", "Call Sam about the logo."));
+        assert!(accept("Call Sam, sorry, call Priya about the logo.", "Call Priya about the logo."));
+        assert!(accept(
+            "The deadline is Thursday. Sorry, Tuesday is what I meant. We can't move it.",
+            "The deadline is Tuesday. We can't move it."
+        ));
         // A long ramble with a sentence quietly left out.
         assert!(!accept(
             "First we need to finish the landing page and make sure the pricing section matches what we agreed with finance. Then Priya records the demo video and sends it to Marcus for editing by Wednesday evening. We also need the email sequence for the waitlist before the public post goes out.",
@@ -748,6 +852,27 @@ mod tests {
         assert!(needs_rewrite(
             "so basically what happened was the server went down at two in the morning and nobody noticed until about seven because the alerts were going to the old channel"
         ));
+    }
+
+    #[test]
+    fn a_long_paragraph_is_not_broken_mid_sentence() {
+        let said = format!("{}So for that we", "They had no way to filter the trips. ".repeat(10));
+        let mut rolling = Rolling::default();
+        rolling.push(&said);
+        rolling.settle(&said, &said);
+        assert_eq!(rolling.done.len(), 1);
+        assert!(rolling.done[0].ends_with("filter the trips."));
+        rolling.push("added filters.");
+        assert_eq!(rolling.open, "So for that we added filters.");
+    }
+
+    #[test]
+    fn a_list_waits_until_it_is_finished() {
+        let mut rolling = Rolling::default();
+        rolling.push(&"Some background on the launch. ".repeat(8));
+        assert!(rolling.due().is_some());
+        rolling.push("Number 1 the logo is late.");
+        assert!(rolling.due().is_none());
     }
 
     #[test]

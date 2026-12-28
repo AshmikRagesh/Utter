@@ -34,6 +34,8 @@ fn main() {
     // Comma-separated codes, like "en,ml"; none for English.
     let languages: Vec<String> = rest.into_iter().next().unwrap_or_default().split(',').filter(|c| !c.is_empty() && *c != "auto").map(String::from).collect();
     let format_model = std::env::var_os("UTTER_FORMAT_MODEL").map(std::path::PathBuf::from);
+    // Dictionary words, as in Settings: UTTER_WORDS="Utter, Figma".
+    let vocabulary = std::env::var("UTTER_WORDS").unwrap_or_default();
     let formatter = &utter_lib::formatter::FORMATTER;
 
     utter_lib::parakeet::PARAKEET.setup(models.join("parakeet"));
@@ -43,7 +45,7 @@ fn main() {
     engine.load(&languages).expect("load models");
     println!("load:    {} ms", t.elapsed().as_millis());
     if let Some(m) = &format_model {
-        formatter.prepare(m.clone(), String::new());
+        formatter.prepare(m.clone(), vocabulary.clone());
     }
     let vad = utter_lib::vad::Vad::default();
     if let Some(path) = std::env::var_os("UTTER_VAD_MODEL") {
@@ -64,7 +66,7 @@ fn main() {
         }
         let pcm = utter_lib::audio::pad_for_whisper(pcm);
         let t = Instant::now();
-        let heard = engine.transcribe(&pcm, &languages, "", "", None).expect("transcribe");
+        let heard = engine.transcribe(&pcm, &languages, &vocabulary, "", &utter_lib::transcribe::Leaning::default()).expect("transcribe");
         let raw = heard.text;
         println!("\n{wav}: {:.1}s audio, {} in {} ms", mono.len() as f32 / rate as f32, heard.language, t.elapsed().as_millis());
         println!("raw:     {raw}");
@@ -72,7 +74,7 @@ fn main() {
         println!("clean:   {clean}");
         if let Some(m) = &format_model {
             let t = Instant::now();
-            let formatted = formatter.format(m, &clean, "");
+            let formatted = formatter.format(m, &clean, &vocabulary);
             println!("format:  {} ms\n{formatted}", t.elapsed().as_millis());
         }
     }

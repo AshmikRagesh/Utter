@@ -1,5 +1,7 @@
 pub mod audio;
 pub mod cleanup;
+pub mod dictionary;
+pub mod lists;
 pub mod formatter;
 pub mod indic;
 pub mod live;
@@ -57,12 +59,22 @@ struct Tally {
     at_ms: u64,
     words: u32,
     audio_seconds: f32,
+    /// The language it was written down in (none in older tallies), so a
+    /// dictation can lean to the one you usually speak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
 }
 
 impl Tally {
     fn of(entry: &Entry) -> Self {
-        Self { at_ms: entry.at_ms, words: word_count(&entry.text), audio_seconds: entry.audio_seconds }
+        Self { at_ms: entry.at_ms, words: word_count(&entry.text), audio_seconds: entry.audio_seconds, language: None }
     }
+}
+
+/// The language most of your recent dictations are in, if one clearly is.
+fn usual_language(state: &AppState) -> Option<String> {
+    let tally = state.tally.lock().unwrap();
+    transcribe::usual_language(tally.iter().filter_map(|t| t.language.as_deref()))
 }
 
 /// Words as Home counts them (`wordCount` in model.ts): sound labels from
@@ -381,6 +393,8 @@ extern "C" fn on_start() {
         formatter::FORMATTER.prepare(model, state.vocabulary.lock().unwrap().clone());
     }
 
+    wake_models();
+
     std::thread::spawn(|| {
         let state = app().state::<AppState>();
         let started = match test_audio() {
@@ -398,6 +412,7 @@ extern "C" fn on_start() {
                     let context = live::Context {
                         languages: state.languages.lock().unwrap().clone(),
                         vocabulary: state.vocabulary.lock().unwrap().clone(),
+                        usual: usual_language(&state),
                         format_model: formatting_model(app()),
                     };
                     let session = live::Session::start(recording.tap(), context, notch::live);
@@ -411,6 +426,38 @@ extern "C" fn on_start() {
                 drop(rec);
                 notch::problem(notch::Problem::Microphone, &e.to_string());
             }
+        }
+    });
+}
+
+/// After this long without a dictation, macOS may have moved the speech
+/// models out of memory.
+const ASLEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Runs each speech model on a second of silence as you start talking, if
+/// they haven't been used for a while. On a Mac short of memory, macOS swaps
+/// them out between dictations, and reading them back (up to 20 s) used to
+/// begin only once there was something to transcribe.
+fn wake_models() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let before = LAST.lock().unwrap().replace(Instant::now());
+    if before.is_some_and(|at| at.elapsed() < ASLEEP_AFTER) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let state = state();
+        let silence = audio::pad_for_whisper(Vec::new());
+        let languages = state.languages.lock().unwrap().clone();
+        // English first: it's needed first, for most.
+        let (english, indian): (Vec<String>, Vec<String>) = languages.into_iter().partition(|c| c == "en");
+        for group in [english, indian].into_iter().filter(|g| !g.is_empty()) {
+            // You've stopped already: stay out of the way.
+            if matches!(*state.rec.lock().unwrap(), Rec::None) {
+                return;
+            }
+            let started = Instant::now();
+            let _ = state.engine.transcribe(&silence, &group[..1], "", "", &transcribe::Leaning::default());
+            log!("woke the {} model in {} ms", if group[0] == "en" { "English" } else { "Indian languages" }, started.elapsed().as_millis());
         }
     });
 }
@@ -498,8 +545,12 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
         let mut raw = progress.text.clone();
         let mut last = String::new();
         let mut language = progress.language.clone();
+        let mut leaning = progress.leaning.clone();
+        if leaning.language.is_none() {
+            leaning.usual = usual_language(&state);
+        }
         if speech {
-            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text, progress.language.as_deref()) {
+            match state.engine.transcribe(&audio::pad_for_whisper(pcm), &languages, &vocabulary, &progress.text, &leaning) {
                 Ok(heard) => {
                     last = heard.text;
                     language.get_or_insert(heard.language);
@@ -522,7 +573,8 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             return;
         }
         let replacements = state.replacements.lock().unwrap().clone();
-        let mut text = cleanup::replace(&cleanup::clean(&raw), &replacements);
+        // The whole again: a name may have been split between two pieces.
+        let mut text = cleanup::replace(&dictionary::fix(&cleanup::clean(&raw), &vocabulary), &replacements);
         log!(
             "transcribed the last {:.2}s of {:.2}s in {} ms: {} chars raw, {} after cleanup",
             rest_seconds,
@@ -541,7 +593,7 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
         }
         // Again after formatting, which may have rewritten a corrected word,
         // and after English letters, so your corrections can fix those too.
-        let text = cleanup::replace(&text, &replacements);
+        let text = cleanup::replace(&dictionary::fix(&text, &vocabulary), &replacements);
         let text = cleanup::replace(&in_your_letters(&text, language.as_deref()), &replacements);
         log!("ready {} ms after you stopped", stopped.elapsed().as_millis());
         // Test mode: the text goes into a file next to the audio (a.wav →
@@ -567,7 +619,7 @@ fn finish(captured: audio::Captured, progress: live::Progress, transcribe: bool,
             store::save(app(), store::HISTORY, &*history);
             drop(history);
             let mut tally = state.tally.lock().unwrap();
-            tally.push(Tally::of(&entry));
+            tally.push(Tally { language: language.clone(), ..Tally::of(&entry) });
             store::save(app(), store::TALLY, &*tally);
             drop(tally);
             let _ = app().emit("transcript", entry);
@@ -606,7 +658,7 @@ pub(crate) fn load_model_in_background(app: &AppHandle) {
                 // silence, so the first real dictation is quick.
                 let warm = Instant::now();
                 let languages = state.languages.lock().unwrap().clone();
-                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &languages, "", "", None);
+                let _ = state.engine.transcribe(&audio::pad_for_whisper(Vec::new()), &languages, "", "", &transcribe::Leaning::default());
                 log!("warmed up in {} ms", warm.elapsed().as_millis());
                 let _ = app.emit("model-ready", true);
             }
@@ -1050,6 +1102,7 @@ pub fn run() {
             }
             if let Ok(dir) = app.path().app_data_dir() {
                 formatter::FORMATTER.setup(&dir);
+                std::thread::spawn(dictionary::prepare);
             }
             indic::INDIC.setup(model::indic_dir(app.handle()));
             parakeet::PARAKEET.setup(model::parakeet_dir(app.handle()));
