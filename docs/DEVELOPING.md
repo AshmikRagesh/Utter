@@ -39,12 +39,17 @@ The Utter window has three pages:
 
 Always on, free and offline: a small language model on the Mac fixes what speech recognition can't.
 It keeps only your corrections ("at 5, no, 6" → "at 6", "sorry, Tuesday is what I meant"), drops
-fillers and stutters, turns "first… second… third…" into bullet points, drops words you spell out
+fillers and stutters, drops words you spell out
 letter by letter and fixes words misheard as one of your Dictionary words ("Atter" → "Utter").
 With Apple Intelligence on (macOS 26), Apple's on-device model does it, with nothing to download.
 Otherwise Qwen3 1.7B (1.1 GB, downloaded with the speech models): against Qwen3 4B it kept
 corrections, lists and questions as well at 2–4 times the speed, though it splits paragraphs less.
 
+- Spoken lists are made by rule (`lists.rs`), so they never wait for the model or depend on it: "number
+  one… number two…", "point one…", "one… two…" become a numbered list; "bullet point…", "next point…"
+  and "first… second… finally…" become bullets. The model only tidies the wording of the items.
+- "At 4, no 5" and "Monday, I mean Tuesday" are also fixed by rule (`cleanup.rs`); a model answer that
+  drops the words said after "no" or "sorry" is thrown away.
 - It never answers or follows what you say: "can you explain photosynthesis" is written down, not
   explained. Every result is checked, and anything that isn't a faithful rewrite (an answer, a
   translation, a summary) is thrown away for the plain text.
@@ -80,8 +85,8 @@ without Apple Intelligence) behind one progress bar; after that it's fully offli
 earlier versions (Whisper, per-language packs, Qwen3 4B) are deleted, about 4.5 GB.
 
 - **English**: NVIDIA's Parakeet TDT 0.6B v2 (`parakeet.rs`). On 25 FLEURS recordings it gets 4.8%
-  of words wrong (Whisper large-v3-turbo: 5.5%). It writes numbers as words and doesn't read your
-  word list (use Corrections).
+  of words wrong (Whisper large-v3-turbo: 5.5%). It can't be told your words, so they're matched
+  afterwards (see Dictionary).
 - **The 22 Indian languages**: AI4Bharat's 600M multilingual IndicConformer, int8, one 680 MB model
   for all of them (`indic.rs`). Characters wrong on FLEURS: Malayalam 7.3%, Kannada 4.5%, Hindi 4.3%,
   Tamil 13.5%, Odia 13.5%, Nepali 6.7% (Whisper: 95%, 55%, 10%, 30%, –, 26%). Sindhi comes out in
@@ -93,6 +98,8 @@ another. On 225 FLEURS pieces of 6 s (English, Malayalam, Hindi, Nepali, Tamil) 
 times. Only the models your languages need are loaded (`transcribe.rs`). Short bits of Indian English
 can sound surer to the Indian model (it writes them in Hindi or Malayalam letters), so an Indian
 language must beat English by 0.15, and each committed piece is checked again (no lock-in).
+The model for the language being spoken goes first, and the other is skipped when no score it could
+give would change the pick (`decided` in `transcribe.rs`), so most English pieces run one model.
 
 - **English letters** (Settings, off by default): Indian languages typed the way people text them,
   ഞാൻ നാളെ വരാം → "Njan nale varam" (`xlit.rs`). AI4Bharat's IndicXlit, 46 MB, read straight from
@@ -105,6 +112,9 @@ and Utter uses about 1.7 GB of memory with both loaded.
 
 ### Dictionary, microphone, volume
 
+- **Your words** (Dictionary, `dictionary.rs`): every English dictation is compared with them by sound, so
+  "Clot Code" → "Claude code" and "Attor" → "Utter", also when smart formatting is skipped. Ordinary
+  English words are left alone; use a correction for those ("Atter" is in macOS's word list).
 - **Corrections** (Dictionary): "when Utter writes X, write Y", whole words, any script.
 - **Microphone** (Settings): the built-in mic by default; Bluetooth headphones drop to call
   quality while their mic is on.
@@ -209,6 +219,16 @@ cd src-tauri && cargo run --release --example transcribe -- \
   ~/Library/Application\ Support/app.utter.desktop/models /tmp/t.wav en
 ```
 
+Before and after a change that could affect speed, time it (milliseconds a piece, with the text to
+diff), and how soon previews and rewrites end when you stop:
+
+```bash
+cd src-tauri && export UTTER_VAD_MODEL=resources/ggml-silero-v6.2.0.bin
+M=~/Library/Application\ Support/app.utter.desktop/models
+cargo run --release --example speed -- "$M" /tmp/t.wav
+UTTER_LLAMA_SERVER=binaries/llama-server-aarch64-apple-darwin cargo run --release --example stopping -- "$M" /tmp/t.wav
+```
+
 Languages: pass codes as the last argument (`ml`, or `en,ml` to let it pick).
 
 Add smart formatting to that check (several .wav files can be given at once):
@@ -219,6 +239,22 @@ UTTER_VAD_MODEL=$PWD/resources/ggml-silero-v6.2.0.bin \
 UTTER_LLAMA_SERVER=$PWD/binaries/llama-server-aarch64-apple-darwin \
 UTTER_FORMAT_MODEL="$M/Qwen3-1.7B-Q4_K_M.gguf" \
   cargo run --release --example transcribe -- "$M" /tmp/t.wav en
+```
+
+How a dictation picks its language, piece by piece as live dictation cuts it, with every
+language's score (useful for checking that a long English dictation stays English, and that
+a real switch to Hindi and back still happens; `say -v Rishi` and `say -v Lekha` make Indian
+English and Hindi clips):
+
+```bash
+UTTER_VAD_MODEL=$PWD/resources/ggml-silero-v6.2.0.bin \
+  cargo run --release --example languages -- "$M" /tmp/t.wav
+```
+
+What the rules change in your past dictations, to look for wrong changes:
+
+```bash
+cargo run --release --example tidy -- ~/Library/Application\ Support/app.utter.desktop/history.json "Utter, Figma"
 ```
 
 ### App icon

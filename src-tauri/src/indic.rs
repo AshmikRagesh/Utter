@@ -20,7 +20,7 @@ use std::sync::Mutex;
 
 use anyhow::{anyhow, Context as _, Result};
 use once_cell::sync::{Lazy, OnceCell};
-use ort::session::Session;
+use ort::session::{RunOptions, Session, SessionInputs, SessionOutputs};
 use ort::value::Tensor;
 
 /// The languages, by ISO 639 codes.
@@ -94,12 +94,13 @@ impl Indic {
     }
 
     /// Writes `audio` (16 kHz mono) down in each of `codes`, with how sure
-    /// each is. The encoder runs once for all of them.
-    pub fn recognize_all(&self, codes: &[String], audio: &[f32]) -> Result<Vec<(String, Recognized)>> {
+    /// each is. The encoder runs once for all of them. `cancel` ends it
+    /// early, with an error.
+    pub fn recognize_all(&self, codes: &[String], audio: &[f32], cancel: Option<&RunOptions>) -> Result<Vec<(String, Recognized)>> {
         self.prepare()?;
         let mut model = self.model.lock().unwrap();
         let model = model.as_mut().ok_or_else(|| anyhow!("The Indian languages model isn't loaded"))?;
-        let encoded = model.encode(audio)?;
+        let encoded = model.encode(audio, cancel)?;
         codes.iter().map(|code| Ok((code.clone(), model.decode(&encoded, code)?))).collect()
     }
 }
@@ -137,6 +138,18 @@ pub fn session(path: &Path, threads: usize) -> Result<Session> {
         .map_err(|e| anyhow!("Couldn't load {}: {e}", path.display()))
 }
 
+/// Runs a model; `cancel`, terminated from another thread, stops it midway.
+pub fn run<'r, const N: usize>(
+    session: &'r mut Session,
+    inputs: impl Into<SessionInputs<'r, 'r, N>>,
+    cancel: Option<&'r RunOptions>,
+) -> ort::Result<SessionOutputs<'r>> {
+    match cancel {
+        Some(options) => session.run_with_options(inputs, options),
+        None => session.run(inputs),
+    }
+}
+
 struct Model {
     encoder: Session,
     decoder: Session,
@@ -170,13 +183,11 @@ impl Model {
         })
     }
 
-    fn encode(&mut self, audio: &[f32]) -> Result<Encoded> {
+    fn encode(&mut self, audio: &[f32], cancel: Option<&RunOptions>) -> Result<Encoded> {
         let (mel, frames) = features(audio);
         let input = Tensor::from_array(([1usize, MELS, frames], mel)).map_err(|e| anyhow!("{e}"))?;
         let length = Tensor::from_array(([1usize], vec![frames as i64])).map_err(|e| anyhow!("{e}"))?;
-        let encoded = self
-            .encoder
-            .run(ort::inputs!["audio_signal" => input, "length" => length])
+        let encoded = run(&mut self.encoder, ort::inputs!["audio_signal" => input, "length" => length], cancel)
             .map_err(|e| anyhow!("Transcription failed: {e}"))?;
         let (shape, values) = encoded["outputs"].try_extract_tensor::<f32>().map_err(|e| anyhow!("{e}"))?;
         let shape: Vec<usize> = shape.iter().map(|d| *d as usize).collect();

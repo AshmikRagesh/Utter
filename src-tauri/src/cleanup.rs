@@ -22,7 +22,7 @@ pub fn clean(raw: &str) -> String {
     }
     let text = drop_fillers(&text);
     let text = collapse_repeats(&text);
-    capitalize_sentences(&text)
+    capitalize_sentences(&correct(&mend(&text)))
 }
 
 /// `clean` for a piece of a longer dictation that comes after `before`:
@@ -41,6 +41,145 @@ pub fn clean_piece(raw: &str, before: &str) -> String {
         }
         _ => text,
     }
+}
+
+/// Words no sentence ends with: a full stop after one is only a pause for
+/// thought, which the speech model takes for the end ("give me the. Right one").
+const UNFINISHED: &[&str] = &["the", "a", "an", "and", "or", "because", "my", "our", "your", "their", "if", "every"];
+/// Small words that are only ever said twice by accident ("the the", "it it").
+const STUTTERED: &[&str] = &[
+    "the", "a", "an", "and", "of", "to", "in", "i", "it", "it's", "we", "you", "they", "is", "are", "was", "but", "my",
+    "for", "with", "this", "at", "or", "if", "as",
+];
+/// Words that carry on a sentence, so they lose the capital a pause gave them.
+/// Others keep it: they may be names.
+const CARRY_ON: &[&str] = &[
+    "the", "a", "an", "and", "or", "but", "so", "because", "if", "when", "where", "which", "that", "this", "these",
+    "those", "then", "it", "it's", "we", "you", "they", "he", "she", "is", "are", "was", "were", "to", "of", "in",
+    "on", "at", "for", "from", "with", "by", "as", "after", "before", "how", "what", "who", "my", "our", "your",
+    "their", "right", "also", "not", "just", "other", "same", "all", "some", "more", "most", "users", "user", "do",
+    "does", "have", "has", "can", "could", "would", "should", "will", "there", "whatever", "whenever",
+];
+
+/// What can take another's place: a number for a number, a day for a day.
+#[derive(PartialEq)]
+enum Swap {
+    Number,
+    Day,
+    Month,
+}
+
+fn swappable(word: &str) -> Option<Swap> {
+    const NUMBERS: &[&str] = &[
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "fifteen",
+        "twenty", "thirty", "forty", "fifty",
+    ];
+    const DAYS: &[&str] =
+        &["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow", "tonight"];
+    const MONTHS: &[&str] = &[
+        "january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december",
+    ];
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let digits = word.trim_end_matches("am").trim_end_matches("pm").trim_end_matches('%');
+    if NUMBERS.contains(&word.as_str())
+        || digits.starts_with(|c: char| c.is_ascii_digit()) && digits.chars().all(|c| c.is_ascii_digit() || matches!(c, ':' | '.' | ','))
+    {
+        Some(Swap::Number)
+    } else if DAYS.contains(&word.as_str()) {
+        Some(Swap::Day)
+    } else if MONTHS.contains(&word.as_str()) {
+        Some(Swap::Month)
+    } else {
+        None
+    }
+}
+
+/// How many words from `words[0]` on say "that was wrong" ("no", "sorry",
+/// "no, actually", "I mean").
+fn correcting(words: &[&str]) -> usize {
+    let bare = |i: usize| words.get(i).map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).unwrap_or_default();
+    let mut n = match (bare(0).as_str(), bare(1).as_str()) {
+        ("i", "mean" | "meant") | ("make", "that" | "it") => 2,
+        ("no" | "sorry" | "wait", _) => 1,
+        _ => return 0,
+    };
+    loop {
+        match (bare(n).as_str(), bare(n + 1).as_str()) {
+            ("i", "mean" | "meant") | ("make", "that" | "it") => n += 2,
+            ("no" | "sorry" | "wait" | "actually", _) => n += 1,
+            _ => return n,
+        }
+    }
+}
+
+/// "at 4, no, actually 5" → "at 5". Only a number for a number, or a day for
+/// a day: there it's plain what replaces what. The rest is for the model.
+pub fn correct(input: &str) -> String {
+    let words: Vec<&str> = input.split(' ').collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i];
+        i += 1;
+        if let Some(kind) = swappable(word).filter(|_| !word.ends_with(['.', '?', '!', ':'])) {
+            let not = out.iter().rev().take(2).any(|w| w.eq_ignore_ascii_case("not") || w.to_lowercase().ends_with("n't"));
+            let cue = correcting(&words[i..]);
+            // "at 4, no, at 5": the "at" is said again.
+            let mut to = i + cue;
+            if out.last().is_some_and(|before| words.get(to).is_some_and(|w| w.eq_ignore_ascii_case(before))) {
+                to += 1;
+            }
+            let ended = cue > 0 && words[i..to].iter().any(|w| w.ends_with(['.', '?', '!']));
+            if cue > 0 && !not && !ended && words.get(to).is_some_and(|w| swappable(w) == Some(kind)) {
+                i = to; // read again from the new one, which may be corrected too
+                continue;
+            }
+        }
+        out.push(word.to_string());
+    }
+    out.join(" ")
+}
+
+/// Undoes what pauses and stumbles leave behind: full stops in the middle
+/// of a sentence, and small words said twice.
+pub fn mend(input: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut carry_on = false;
+    for word in input.split(' ') {
+        let mut word = word.to_string();
+        if carry_on {
+            let bare = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+            if CARRY_ON.contains(&bare.as_str()) {
+                word = word.to_lowercase();
+            }
+            carry_on = false;
+        }
+        if let Some(prev) = out.last_mut() {
+            if STUTTERED.contains(&prev.to_lowercase().as_str())
+                && word.trim_end_matches([',', '.', '?', '!']).eq_ignore_ascii_case(prev)
+            {
+                if word.len() > prev.len() {
+                    prev.push_str(&word[prev.len()..]);
+                }
+                continue;
+            }
+        }
+        if let Some(stem) = word.strip_suffix('.') {
+            let terms_of = stem == "of" && out.last().is_some_and(|w| w.eq_ignore_ascii_case("terms"));
+            if UNFINISHED.contains(&stem) || terms_of {
+                word.pop();
+                carry_on = true;
+            }
+        }
+        out.push(word);
+    }
+    // Nothing came after it: that's how the dictation ended, so leave it.
+    if carry_on {
+        if let Some(last) = out.last_mut() {
+            last.push('.');
+        }
+    }
+    out.join(" ")
 }
 
 /// Whisper occasionally loops on short clips ("Send it. Send it. Send it.").
@@ -182,6 +321,24 @@ mod tests {
     fn collapses_repeated_sentences() {
         assert_eq!(clean("Send it to Sam. Send it to Sam. Send it to Sam."), "Send it to Sam.");
         assert_eq!(clean("Yes. No. Yes."), "Yes. No. Yes.");
+    }
+
+    #[test]
+    fn keeps_the_corrected_number_or_day() {
+        assert_eq!(clean("Send it at 4, no 5."), "Send it at 5.");
+        assert_eq!(clean("Meet at 4, no, sorry, at 5pm on Monday, I mean Tuesday."), "Meet at 5pm on Tuesday.");
+        assert_eq!(clean("It takes two, no three, no wait, four days."), "It takes four days.");
+        for same in ["Is it Monday? No, Tuesday.", "It's not Monday, sorry, Tuesday.", "I have 4, no more.", "Call Sam, sorry, call Priya."] {
+            assert_eq!(clean(same), same);
+        }
+    }
+
+    #[test]
+    fn mends_pauses_and_stutters() {
+        assert_eq!(clean("Better in terms of. After it is fixed, the. Right one shows."), "Better in terms of after it is fixed, the right one shows.");
+        assert_eq!(clean("Part of the. India team"), "Part of the India team");
+        assert_eq!(clean("The the problem is it it, doesn't work."), "The problem is it, doesn't work.");
+        assert_eq!(clean("I know that that is really, really good. So do I."), "I know that that is really, really good. So do I.");
     }
 
     #[test]

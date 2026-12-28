@@ -26,6 +26,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use ort::session::RunOptions;
+
 use crate::audio::{self, Tap};
 
 const RATE: f32 = audio::WHISPER_RATE as f32;
@@ -44,6 +46,9 @@ const CUT_LATEST_FROM_END: f32 = 0.6;
 /// The island's preview is a nice-to-have: at most this often, so it never
 /// keeps the GPU from what matters.
 const PREVIEW_EVERY: Duration = Duration::from_millis(500);
+/// On a busy Mac previews get slow; resting this many times as long as the
+/// last one took leaves room for the pieces that count.
+const PREVIEW_REST: u32 = 2;
 /// Audio needed before the first language check: on less, the speech model guesses
 /// wildly (a second of English heard as Malayalam).
 pub const FIRST_GUESS_SECONDS: f32 = 1.5;
@@ -66,6 +71,9 @@ pub struct Progress {
     pub language: Option<String>,
     /// `language` came from a committed piece, not a preview.
     pub language_settled: bool,
+    /// The committed pieces' languages, so a dictation stays in one
+    /// (transcribe::Leaning).
+    pub leaning: crate::transcribe::Leaning,
 }
 
 impl Progress {
@@ -87,6 +95,8 @@ pub struct Context {
     /// The languages the speaker uses (none: any).
     pub languages: Vec<String>,
     pub vocabulary: String,
+    /// The language most of your dictations are in, if one clearly is.
+    pub usual: Option<String>,
     /// The smart formatting model, if it's on.
     pub format_model: Option<std::path::PathBuf>,
 }
@@ -94,6 +104,8 @@ pub struct Context {
 /// The transcribing thread of one recording.
 pub struct Session {
     stop: Arc<AtomicBool>,
+    /// Terminated when you stop, which ends a preview midway.
+    previews: Option<Arc<RunOptions>>,
     handle: JoinHandle<Progress>,
 }
 
@@ -103,21 +115,27 @@ impl Session {
     pub fn start(tap: Tap, context: Context, show: impl Fn(&str, &str) + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let handle = std::thread::spawn(move || run(tap, context, flag, show));
-        Self { stop, handle }
+        let previews = RunOptions::new().ok().map(Arc::new);
+        let cancel = previews.clone();
+        let handle = std::thread::spawn(move || run(tap, context, flag, cancel, show));
+        Self { stop, previews, handle }
     }
 
-    /// Stops after the piece in progress (at most one the speech model run) and returns
-    /// what was committed.
+    /// Stops, after the piece being committed if there is one (a preview is
+    /// abandoned: the last words are transcribed anyway), and returns what
+    /// was committed.
     pub fn finish(self) -> Progress {
         self.stop.store(true, Ordering::SeqCst);
+        if let Some(previews) = &self.previews {
+            let _ = previews.terminate();
+        }
         self.handle.join().unwrap_or_default()
     }
 }
 
-fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &str)) -> Progress {
+fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, cancel: Option<Arc<RunOptions>>, show: impl Fn(&str, &str)) -> Progress {
     let state = crate::state();
-    let mut progress = Progress::default();
+    let mut progress = Progress { leaning: crate::transcribe::Leaning::with_usual(context.usual.clone()), ..Progress::default() };
     let rolling = Arc::new(Mutex::new(crate::formatter::Rolling::default()));
     let formatting = context.format_model.clone().map(|model| {
         let (rolling, stop, vocabulary) = (rolling.clone(), stop.clone(), context.vocabulary.clone());
@@ -125,6 +143,7 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
     });
     let mut shown = String::new();
     let mut last_preview = Instant::now() - PREVIEW_EVERY;
+    let mut preview_rest = PREVIEW_EVERY;
     let mut next = Instant::now() + TICK;
     loop {
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
@@ -165,17 +184,19 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
             Step::Commit { from, to } => {
                 let piece = &pcm[(from * RATE) as usize..((to * RATE) as usize).min(pcm.len())];
                 // Each piece is checked in all your languages (a tenth of a
-                // second), leaning to the one you've been speaking.
+                // second); once you've spoken a few seconds in one, it takes
+                // a clear sentence in another to switch.
                 let heard = state.engine.transcribe(
                     &audio::pad_for_whisper(piece.to_vec()),
                     &context.languages,
                     &context.vocabulary,
                     &progress.text,
-                    progress.language.as_deref(),
+                    &progress.leaning,
                 );
                 match heard {
                     Ok(heard) => {
                         let text = heard.text;
+                        progress.leaning.heard(&heard.language, to - from);
                         progress.language = Some(heard.language);
                         progress.language_settled = true;
                         crate::log!("live: committed {:.1}s in {} ms", to - from, started.elapsed().as_millis());
@@ -190,7 +211,7 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                 }
             }
             Step::Preview { from } => {
-                if last_preview.elapsed() < PREVIEW_EVERY {
+                if last_preview.elapsed() < preview_rest {
                     continue;
                 }
                 let piece = &pcm[(from * RATE) as usize..];
@@ -201,12 +222,13 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                 if languages.len() != 1 && (piece.len() as f32 / RATE) < FIRST_GUESS_SECONDS {
                     continue;
                 }
-                let heard = state.engine.transcribe(
+                let heard = state.engine.transcribe_unless(
                     &audio::pad_for_whisper(piece.to_vec()),
                     &languages,
                     &context.vocabulary,
                     &progress.text,
-                    progress.language.as_deref(),
+                    &progress.leaning,
+                    cancel.as_deref(),
                 );
                 if let Ok(heard) = heard {
                     // A guess for the previews; the next committed piece
@@ -227,6 +249,7 @@ fn run(tap: Tap, context: Context, stop: Arc<AtomicBool>, show: impl Fn(&str, &s
                     }
                 }
                 last_preview = Instant::now();
+                preview_rest = PREVIEW_EVERY.max(started.elapsed() * PREVIEW_REST);
             }
         }
     }

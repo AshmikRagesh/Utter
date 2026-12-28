@@ -13,9 +13,9 @@ use std::sync::Mutex;
 
 use anyhow::{anyhow, Context as _, Result};
 use once_cell::sync::{Lazy, OnceCell};
-use ort::session::Session;
+use ort::session::{RunOptions, Session};
 
-use crate::indic::session;
+use crate::indic::{run, session};
 use ort::value::Tensor;
 
 const REPO: &str =
@@ -31,6 +31,8 @@ pub const FILES: [(&str, u64); 4] = [
 const MAX_PER_FRAME: usize = 10;
 /// The prediction network's state: 2 layers of 640.
 const STATE: usize = 2 * 640;
+/// Below this, Parakeet has all but given up on a piece.
+const FAILED: f32 = -0.6;
 
 pub static PARAKEET: Lazy<Parakeet> = Lazy::new(Parakeet::default);
 
@@ -92,10 +94,11 @@ impl Parakeet {
     /// `audio` is 16 kHz mono English. `previous` is what came just before
     /// it in the same dictation: Parakeet carries on from there, so a
     /// sentence that goes on after a pause doesn't restart with a capital.
-    pub fn transcribe(&self, audio: &[f32], previous: &str) -> Result<Heard> {
+    /// `cancel` ends it early, with an error.
+    pub fn transcribe(&self, audio: &[f32], previous: &str, cancel: Option<&RunOptions>) -> Result<Heard> {
         self.prepare()?;
         let mut model = self.model.lock().unwrap();
-        model.as_mut().ok_or_else(|| anyhow!("Parakeet isn't loaded"))?.transcribe(audio, previous)
+        model.as_mut().ok_or_else(|| anyhow!("Parakeet isn't loaded"))?.transcribe(audio, previous, cancel)
     }
 }
 
@@ -149,7 +152,7 @@ impl Model {
         out
     }
 
-    fn transcribe(&mut self, audio: &[f32], previous: &str) -> Result<Heard> {
+    fn transcribe(&mut self, audio: &[f32], previous: &str, cancel: Option<&RunOptions>) -> Result<Heard> {
         let primer = self.tokens_of(previous);
         let err = |e: ort::Error| anyhow!("Transcription failed: {e}");
         let wave = Tensor::from_array(([1usize, audio.len()], audio.to_vec())).map_err(err)?;
@@ -159,87 +162,114 @@ impl Model {
         let mel = Tensor::from_array((shape.iter().map(|d| *d as usize).collect::<Vec<_>>(), mel.to_vec())).map_err(err)?;
         let (_, frames) = features["features_lens"].try_extract_tensor::<i64>().map_err(err)?;
         let length = Tensor::from_array(([1usize], vec![frames[0]])).map_err(err)?;
-        let encoded = self.encoder.run(ort::inputs!["audio_signal" => mel, "length" => length]).map_err(err)?;
+        let encoded = run(&mut self.encoder, ort::inputs!["audio_signal" => mel, "length" => length], cancel).map_err(err)?;
         let (shape, out) = encoded["outputs"].try_extract_tensor::<f32>().map_err(err)?;
         let (_, lengths) = encoded["encoded_lengths"].try_extract_tensor::<i64>().map_err(err)?;
         // [1, 1024, T]: one column per encoder frame.
         let (dim, total) = (shape[1] as usize, shape[2] as usize);
         let steps = (lengths[0] as usize).min(total);
-        let column = |t: usize| (0..dim).map(|d| out[d * total + t]).collect::<Vec<f32>>();
+        let sound = Sound { out, dim, total, steps };
 
-        let blank = self.vocab.len() - 1;
-        let (mut state1, mut state2) = (vec![0f32; STATE], vec![0f32; STATE]);
-        let (mut tokens, mut last, mut t, mut emitted) = (Vec::new(), blank, 0usize, 0usize);
-        let mut sure = 0f32;
-        // Feed the words before this audio through the prediction network,
-        // as if Parakeet had just written them.
-        for token in primer {
-            if steps == 0 {
-                break;
+        // Fed the words before, Parakeet often writes a piece down as
+        // nothing (two pieces in three, in one log); heard on its own, it's
+        // fine. The encoder is nearly all of the work and doesn't depend on
+        // those words, so only the quick decoding is done again.
+        let failed = |h: &Heard| h.confidence < FAILED;
+        let heard = decode(&mut self.decoder, &self.vocab, &sound, &primer)?;
+        if failed(&heard) && !primer.is_empty() {
+            let fresh = decode(&mut self.decoder, &self.vocab, &sound, &[])?;
+            if fresh.confidence > heard.confidence {
+                return Ok(fresh);
             }
-            let frame = Tensor::from_array(([1usize, dim, 1], column(0))).map_err(err)?;
-            let target = Tensor::from_array(([1usize, 1], vec![last as i32])).map_err(err)?;
-            let target_len = Tensor::from_array(([1usize], vec![1i32])).map_err(err)?;
-            let s1 = Tensor::from_array(([2usize, 1, 640], state1.clone())).map_err(err)?;
-            let s2 = Tensor::from_array(([2usize, 1, 640], state2.clone())).map_err(err)?;
-            let step = self
-                .decoder
-                .run(ort::inputs![
-                    "encoder_outputs" => frame,
-                    "targets" => target,
-                    "target_length" => target_len,
-                    "input_states_1" => s1,
-                    "input_states_2" => s2
-                ])
-                .map_err(err)?;
+        }
+        Ok(heard)
+    }
+}
+
+/// What the encoder made of a piece of audio: [1, dim, total], of which the
+/// first `steps` frames count.
+struct Sound<'a> {
+    out: &'a [f32],
+    dim: usize,
+    total: usize,
+    steps: usize,
+}
+
+/// Greedy TDT decoding, carrying on from the tokens in `primer`.
+fn decode(decoder: &mut Session, vocab: &[String], sound: &Sound, primer: &[usize]) -> Result<Heard> {
+    let err = |e: ort::Error| anyhow!("Transcription failed: {e}");
+    let Sound { out, dim, total, steps } = *sound;
+    let column = |t: usize| (0..dim).map(|d| out[d * total + t]).collect::<Vec<f32>>();
+    let blank = vocab.len() - 1;
+    let (mut state1, mut state2) = (vec![0f32; STATE], vec![0f32; STATE]);
+    let (mut tokens, mut last, mut t, mut emitted) = (Vec::new(), blank, 0usize, 0usize);
+    let mut sure = 0f32;
+    // Feed the words before this audio through the prediction network,
+    // as if Parakeet had just written them.
+    for &token in primer {
+        if steps == 0 {
+            break;
+        }
+        let frame = Tensor::from_array(([1usize, dim, 1], column(0))).map_err(err)?;
+        let target = Tensor::from_array(([1usize, 1], vec![last as i32])).map_err(err)?;
+        let target_len = Tensor::from_array(([1usize], vec![1i32])).map_err(err)?;
+        let s1 = Tensor::from_array(([2usize, 1, 640], state1.clone())).map_err(err)?;
+        let s2 = Tensor::from_array(([2usize, 1, 640], state2.clone())).map_err(err)?;
+        let step = decoder
+            .run(ort::inputs![
+                "encoder_outputs" => frame,
+                "targets" => target,
+                "target_length" => target_len,
+                "input_states_1" => s1,
+                "input_states_2" => s2
+            ])
+            .map_err(err)?;
+        state1 = step["output_states_1"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+        state2 = step["output_states_2"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+        last = token;
+    }
+    while t < steps {
+        let frame = Tensor::from_array(([1usize, dim, 1], column(t))).map_err(err)?;
+        let target = Tensor::from_array(([1usize, 1], vec![last as i32])).map_err(err)?;
+        let target_len = Tensor::from_array(([1usize], vec![1i32])).map_err(err)?;
+        let s1 = Tensor::from_array(([2usize, 1, 640], state1.clone())).map_err(err)?;
+        let s2 = Tensor::from_array(([2usize, 1, 640], state2.clone())).map_err(err)?;
+        let step = decoder
+            .run(ort::inputs![
+                "encoder_outputs" => frame,
+                "targets" => target,
+                "target_length" => target_len,
+                "input_states_1" => s1,
+                "input_states_2" => s2
+            ])
+            .map_err(err)?;
+        let (_, logits) = step["outputs"].try_extract_tensor::<f32>().map_err(err)?;
+        let argmax = |xs: &[f32]| xs.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i);
+        let token = argmax(&logits[..=blank]);
+        if token != blank {
+            // log softmax of the winner over the tokens
+            let top = logits[token];
+            let sum: f32 = logits[..=blank].iter().map(|x| (x - top).exp()).sum();
+            sure -= sum.ln();
+        }
+        let skip = argmax(&logits[blank + 1..]);
+        if token != blank {
             state1 = step["output_states_1"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
             state2 = step["output_states_2"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
+            tokens.push(token);
             last = token;
+            emitted += 1;
         }
-        while t < steps {
-            let frame = Tensor::from_array(([1usize, dim, 1], column(t))).map_err(err)?;
-            let target = Tensor::from_array(([1usize, 1], vec![last as i32])).map_err(err)?;
-            let target_len = Tensor::from_array(([1usize], vec![1i32])).map_err(err)?;
-            let s1 = Tensor::from_array(([2usize, 1, 640], state1.clone())).map_err(err)?;
-            let s2 = Tensor::from_array(([2usize, 1, 640], state2.clone())).map_err(err)?;
-            let step = self
-                .decoder
-                .run(ort::inputs![
-                    "encoder_outputs" => frame,
-                    "targets" => target,
-                    "target_length" => target_len,
-                    "input_states_1" => s1,
-                    "input_states_2" => s2
-                ])
-                .map_err(err)?;
-            let (_, logits) = step["outputs"].try_extract_tensor::<f32>().map_err(err)?;
-            let argmax = |xs: &[f32]| xs.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i);
-            let token = argmax(&logits[..=blank]);
-            if token != blank {
-                // log softmax of the winner over the tokens
-                let top = logits[token];
-                let sum: f32 = logits[..=blank].iter().map(|x| (x - top).exp()).sum();
-                sure -= sum.ln();
-            }
-            let skip = argmax(&logits[blank + 1..]);
-            if token != blank {
-                state1 = step["output_states_1"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
-                state2 = step["output_states_2"].try_extract_tensor::<f32>().map_err(err)?.1.to_vec();
-                tokens.push(token);
-                last = token;
-                emitted += 1;
-            }
-            if skip > 0 {
-                t += skip;
-                emitted = 0;
-            } else if token == blank || emitted == MAX_PER_FRAME {
-                t += 1;
-                emitted = 0;
-            }
+        if skip > 0 {
+            t += skip;
+            emitted = 0;
+        } else if token == blank || emitted == MAX_PER_FRAME {
+            t += 1;
+            emitted = 0;
         }
-        let text: String = tokens.iter().filter_map(|&i| self.vocab.get(i)).map(String::as_str).collect();
-        let text = text.replace('\u{2581}', " ").split_whitespace().collect::<Vec<_>>().join(" ");
-        let confidence = if tokens.is_empty() { -9.0 } else { sure / tokens.len() as f32 };
-        Ok(Heard { text, confidence })
     }
+    let text: String = tokens.iter().filter_map(|&i| vocab.get(i)).map(String::as_str).collect();
+    let text = text.replace('\u{2581}', " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let confidence = if tokens.is_empty() { -9.0 } else { sure / tokens.len() as f32 };
+    Ok(Heard { text, confidence })
 }

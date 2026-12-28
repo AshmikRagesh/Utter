@@ -12,6 +12,10 @@ static FILE: Mutex<Option<File>> = Mutex::new(None);
 const MAX_BYTES: u64 = 1_000_000;
 
 pub fn path() -> PathBuf {
+    // Tests and examples (run from target/) keep out of the app's own log.
+    if std::env::current_exe().is_ok_and(|exe| exe.components().any(|c| c.as_os_str() == "target")) {
+        return std::env::temp_dir().join("utter-dev.log");
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     home.join("Library/Logs/Utter/utter.log")
 }
@@ -20,13 +24,11 @@ fn open() -> Option<File> {
     let path = path();
     fs::create_dir_all(path.parent()?).ok()?;
     let too_big = fs::metadata(&path).map(|m| m.len() > MAX_BYTES).unwrap_or(false);
-    OpenOptions::new()
-        .create(true)
-        .append(!too_big)
-        .write(true)
-        .truncate(too_big)
-        .open(path)
-        .ok()
+    if too_big {
+        // Start afresh, but keep the last one to look back at.
+        let _ = fs::rename(&path, path.with_extension("old.log"));
+    }
+    OpenOptions::new().create(true).append(true).open(path).ok()
 }
 
 pub fn write(message: &str) {
